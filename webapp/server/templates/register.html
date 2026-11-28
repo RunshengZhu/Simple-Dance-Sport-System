@@ -37,6 +37,7 @@
   <h2>✅ 提交成功</h2>
   <p>提交码：<b id="done-code" style="font-size:1.6rem;letter-spacing:2px"></b>（请截图保存，凭此码查询审核进度）</p>
   <p class="muted" id="done-count"></p>
+  <div id="done-warnings" class="card" style="display:none;border-color:var(--gold);margin:8px 0"></div>
   <div id="done-status"></div>
   <button class="btn secondary" id="reg-again">再报一组</button>
 </div>
@@ -165,7 +166,17 @@ document.getElementById('reg-submit').onclick = async function () {
     document.getElementById('done-count').textContent = '共提交 ' + r.count + ' 条报名' +
       (r.merged ? '；其中 ' + r.merged + ' 条已合并到您之前的报名（提交码不变）' : '') +
       (r.problems && r.problems.length ? '；说明：' + r.problems.join('；') : '');
+    /* R152 跨提交码查重警告：互报/跨单位/已在名单——提交者当场知情，管理员审核时裁决 */
+    var wbox = document.getElementById('done-warnings');
+    wbox.innerHTML = '';
+    wbox.style.display = 'none';
+    if (r.warnings && r.warnings.length) {
+      wbox.style.display = '';
+      wbox.innerHTML = '<b>⚠️ 查重提示</b><ul style="margin:6px 0 0;padding-left:20px">' +
+        r.warnings.map(function (w) { return '<li>' + esc(w) + '——若为重复报名请勿再次提交，由赛事管理员审核确认。</li>'; }).join('') + '</ul>';
+    }
     queryStatus(r.submit_code);
+    document.getElementById('reg-done').scrollIntoView({block: 'start'});   // R152：滚到成功卡，警告卡不被 header 遮挡
   } catch (e) { msg.className = 'err'; msg.textContent = e.message; }
   btn.disabled = false;
 };
@@ -182,10 +193,11 @@ async function queryStatus(code) {
   try {
     var r = await api('GET', '/api/public/events/' + CID + '/register/status?code=' + encodeURIComponent(code));
     var stMap = {pending: '待审核', approved: '已通过', rejected: '未通过', imported: '已编入名单'};
+    var PN = r.pnames || {};
     var html = '<table><tr><th>选手</th><th>搭档</th><th>项目</th><th>状态</th></tr>';
     r.entries.forEach(function (e0) {
       html += '<tr><td>' + esc(e0.name) + '</td><td>' + esc(e0.partner || '—') + '</td><td>' +
-        esc(e0.projects.join('、')) + '</td><td>' + esc(e0.status_label) +
+        esc(e0.projects.map(function (pp) { return PN[pp] || pp; }).join('、')) + '</td><td>' + esc(e0.status_label) +
         (e0.review_note ? '（' + esc(e0.review_note) + '）' : '') + '</td></tr>';
     });
     html += '</table>';

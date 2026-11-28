@@ -34,6 +34,7 @@
 <div class="card" id="reg-stats">
   <b>各项目报名统计</b> <span id="reg-stats-body" class="muted">加载中…</span>
 </div>
+<div class="card" id="convert-report" style="display:none;border-color:var(--gold)"></div>
 
 <div class="card" id="entry-card">
   <b>③ 报名入口（二维码与直达链接）</b>
@@ -65,6 +66,7 @@
       <option value="approved">已通过</option>
       <option value="rejected">未通过</option>
       <option value="imported">已编入名单</option>
+      <option value="conflict">⚠️ 有冲突</option>
     </select>
     <input id="r-search" placeholder="搜姓名/单位/提交码">
     <a class="btn small secondary" id="r-export" href="/api/events/{{ comp.id }}/registrations/export" download>导出 CSV</a>
@@ -191,14 +193,32 @@ function renderStats() {
     var n = DATA.stats[p0.code] || 0;
     parts.push('<span class="rb-metric"><span class="rb-k">' + esc(p0.name) + '</span><span class="rb-v">' + n + '</span></span>');
   });
+  var n = conflictCount();
+  if (n) parts.push('<a class="rb-metric" href="javascript:void(0)" id="cf-jump" style="cursor:pointer"><span class="rb-k">⚠️ 冲突条目</span><span class="rb-v">' + n + '</span></a>');
   document.getElementById('reg-stats-body').innerHTML = parts.join(' ') || '暂无报名';
+  var j = document.getElementById('cf-jump');
+  if (j) j.onclick = function () {
+    var sel = document.getElementById('r-filter-st');
+    sel.value = (sel.value === 'conflict') ? 'all' : 'conflict';
+    renderList();
+  };
 }
+
+/* R152 冲突徽章口径：重复搭档 / 同名多报 / 单位冲突 / 已在名单 */
+var CONFLICT_TAG = {
+  dup_pair: '<span class="tag warn" title="同一搭档组合在他处重复报名（选手与舞伴互报）">🔁 重复搭档</span>',
+  dup_person: '<span class="tag warn" title="同一选手姓名有多条报名">🔁 同名多报</span>',
+  unit_conflict: '<span class="tag acc" title="同一选手被报在不同单位——一人只能属于一个单位">⚠️ 单位冲突</span>',
+  imported_conflict: '<span class="tag gray" title="选手同项目已在正式名单中">已在名单</span>'
+};
 
 function renderList() {
   var st = document.getElementById('r-filter-st').value;
   var q = document.getElementById('r-search').value.trim().toLowerCase();
   var rows = DATA.rows.filter(function (r) {
-    if (st !== 'all' && r.status !== st) return false;
+    var cf = DATA.conflicts && DATA.conflicts[String(r.id)];
+    if (st === 'conflict') { if (!cf) return false; }
+    else if (st !== 'all' && r.status !== st) return false;
     if (q && ((r.name || '') + (r.unit || '') + (r.submit_code || '')).toLowerCase().indexOf(q) < 0) return false;
     return true;
   });
@@ -208,10 +228,16 @@ function renderList() {
   rows.forEach(function (r) {
     var projs = (r.projects || '').split(',').filter(Boolean)
       .map(function (p) { return esc(DATA.pnames[p] || p); }).join('、');
+    var cf = DATA.conflicts && DATA.conflicts[String(r.id)];
+    var badges = '';
+    if (cf) badges = '<div style="margin-top:3px">' + cf.types.map(function (x) { return CONFLICT_TAG[x] || ''; }).join(' ') + '</div>';
     html += '<tr data-rid="' + r.id + '">' +
       '<td><input type="checkbox" class="r-sel" data-rid="' + r.id + '"></td>' +
       '<td>' + stTag[r.status] + '</td>' +
-      '<td><b>' + esc(r.name) + '</b>' + (r.review_note ? '<br><small class="muted">' + esc(r.review_note) + '</small>' : '') + '</td>' +
+      '<td><b>' + esc(r.name) + '</b>' +
+        (cf ? ' <button type="button" class="btn tiny secondary cf-btn" data-rid="' + r.id + '" title="展开同名/同搭档的全部报名条目">关联 ' + (cf.related || []).length + '</button>' : '') +
+        badges +
+        (r.review_note ? '<br><small class="muted">' + esc(r.review_note) + '</small>' : '') + '</td>' +
       '<td>' + esc(r.partner || '—') + '</td>' +
       '<td>' + esc(r.unit || r.unit_self || '—') + '</td>' +
       '<td>' + projs + '</td>' +
@@ -225,13 +251,58 @@ function renderList() {
       (r.status !== 'approved' && r.status !== 'imported' ? '<button class="btn tiny ok" data-rid="' + r.id + '" data-act="approve">通过</button>' : '') +
       (r.status !== 'rejected' && r.status !== 'imported' ? '<button class="btn tiny danger" data-rid="' + r.id + '" data-act="reject">驳回</button>' : '') +
       '</span></td></tr>';
+    if (cf) {
+      /* 按选手聚合：跨提交码/跨单位的相关条目一眼对比 */
+      html += '<tr class="cf-detail" data-for="' + r.id + '" hidden><td></td><td colspan="11">' +
+        '<div class="card" style="margin:4px 0;padding:8px 12px">' +
+        '<b class="muted">该选手的全部报名条目</b>' +
+        '<table style="margin-top:6px"><tr><th>条目</th><th>状态</th><th>方式</th><th>单位</th><th>搭档</th><th>项目</th><th>提交码</th><th>联系</th></tr>' +
+        DATA.rows.filter(function (x) { return x.id === r.id || (cf.related || []).indexOf(x.id) > -1; })
+          .map(function (x) {
+            return '<tr><td>#' + x.id + (x.id === r.id ? '（本条）' : '') + '</td><td>' + stTag[x.status] + '</td><td>' + (x.mode === 'unit' ? '单位' : '个人') +
+              '</td><td>' + esc(x.unit || x.unit_self || '—') + '</td><td>' + esc(x.partner || '—') + '</td><td>' +
+              (x.projects || '').split(',').filter(Boolean).map(function (pp) { return esc(DATA.pnames[pp] || pp); }).join('、') +
+              '</td><td><small>' + esc(x.submit_code || '') + '</small></td><td><small>' + esc(x.contact_name || '') + ' ' + esc(x.contact_phone || '') + '</small></td></tr>';
+          }).join('') +
+        '</table>' + (cf.note ? '<p class="muted" style="margin:6px 0 0">' + esc(cf.note) + '</p>' : '') + '</div></td></tr>';
+    }
   });
   html += '</table>';
   if (!rows.length) html = '<div class="muted">暂无报名记录' + (DATA.reg_open ? '' : '（报名未开放）') + '。</div>';
   document.getElementById('reg-list').innerHTML = html;
+  paintConvertBtn();
 }
 document.getElementById('r-filter-st').onchange = renderList;
 document.getElementById('r-search').oninput = renderList;
+
+/* 冲突徽章点击 → 展开/收起相关条目详情 */
+document.getElementById('reg-list').addEventListener('click', function (e) {
+  var b = e.target.closest('.cf-btn');
+  if (!b) return;
+  var det = document.querySelector('.cf-detail[data-for="' + b.dataset.rid + '"]');
+  if (det) det.hidden = !det.hidden;
+});
+function conflictCount() {
+  return Object.keys(DATA.conflicts || {}).filter(function (k) { return (DATA.conflicts[k].related || []).length || DATA.conflicts[k].types.length; }).length;
+}
+/* R152 智能编入按钮：勾选含待审核条目 → 一步「通过并编入」；全部已通过 → 「编入名单」 */
+function paintConvertBtn() {
+  var ids = Array.prototype.map.call(document.querySelectorAll('.r-sel:checked'), function (c) { return parseInt(c.dataset.rid, 10); });
+  var btn = document.getElementById('c-btn');
+  if (!btn) return;
+  if (!ids.length) {
+    btn.textContent = '通过 → 编入名单';
+    btn.disabled = true;
+    return;
+  }
+  btn.disabled = false;
+  var st = DATA.rows.filter(function (r) { return ids.indexOf(r.id) > -1; }).map(function (r) { return r.status; });
+  if (st.indexOf('pending') > -1) btn.textContent = '✓ 通过并编入名单（' + ids.length + ' 条，含待审核 ' + st.filter(function (s) { return s === 'pending'; }).length + '）';
+  else btn.textContent = '编入名单（' + ids.length + ' 条）';
+}
+document.addEventListener('change', function (e) {
+  if (e.target.classList && e.target.classList.contains('r-sel')) paintConvertBtn();
+});
 
 document.getElementById('reg-list').addEventListener('click', function (e) {
   var b = e.target.closest('button[data-act]');
@@ -248,18 +319,44 @@ async function review(ids, action) {
 document.getElementById('c-btn').onclick = async function () {
   if (REG_BUSY) return;
   var ids = Array.prototype.map.call(document.querySelectorAll('.r-sel:checked'), function (c) { return parseInt(c.dataset.rid, 10); });
-  if (!ids.length) { toast('请先勾选要编入名单的「已通过」报名', 'err'); return; }
-  if (!confirm('将选中的 ' + ids.length + ' 条报名编入正式名单（自动分配背号）？')) return;
+  if (!ids.length) { toast('请先勾选要编入名单的报名条目', 'err'); return; }
+  var st = DATA.rows.filter(function (r) { return ids.indexOf(r.id) > -1; }).map(function (r) { return r.status; });
+  var hasPending = st.indexOf('pending') > -1;
+  if (hasPending && !confirm('选中含 ' + st.filter(function (s) { return s === 'pending'; }).length + ' 条待审核——将先「通过」再编入正式名单（同人自动一个背号，重复搭档自动跳过并报告）。继续？')) return;
+  if (!hasPending && !confirm('将选中的 ' + ids.length + ' 条报名编入正式名单（同人自动一个背号，重复搭档自动跳过并报告）？')) return;
   REG_BUSY = true;
   var btn0 = this; btn0.disabled = true;
   try {
+    if (hasPending) {
+      await api('POST', '/api/events/' + CID + '/registrations/review', {ids: ids, action: 'approve', review_note: ''});
+    }
     var r = await api('POST', '/api/events/' + CID + '/registrations/convert',
                       {ids: ids, start_number: document.getElementById('c-start').value.trim()});
-    toast('已编入 ' + r.entries + ' 条（生成 ' + r.rows + ' 行名单，号 ' + r.numbers.join(',') + (r.numbers.length < r.entries ? '…' : '') + '）', 'ok');
+    var extra = [];
+    if (r.persons && r.persons !== r.entries) extra.push('同人合并后 ' + r.persons + ' 人');
+    if ((r.skipped || []).length) extra.push('跳过 ' + r.skipped.length + ' 条');
+    if ((r.unit_conflicts || []).length) extra.push('单位冲突 ' + r.unit_conflicts.length + ' 人');
+    toast('已编入 ' + r.entries + ' 条（' + r.persons + ' 人 ' + r.rows + ' 行名单，号 ' + r.numbers.join(',') +
+          (r.numbers.length < r.entries ? '…' : '') + '）' + (extra.length ? '；' + extra.join('，') : ''), 'ok');
+    showConvertReport(r);
     load();
   } catch (e) { toast(e.message, 'err'); }
-  finally { REG_BUSY = false; btn0.disabled = false; }
+  finally { REG_BUSY = false; btn0.disabled = false; paintConvertBtn(); }
 };
+/* 编入结果明细（跳过/单位冲突）就地展示，不再只靠 toast 一闪 */
+function showConvertReport(r) {
+  var box = document.getElementById('convert-report');
+  if (!box) return;
+  var parts = [];
+  (r.skipped || []).forEach(function (s) {
+    parts.push('<li>' + esc(s.name) + '（#' + s.id + (s.code ? ' ' + esc(s.code) : '') + '）：' + esc(s.reason) + '</li>');
+  });
+  (r.unit_conflicts || []).forEach(function (u) {
+    parts.push('<li>' + esc(u.name) + ' 被报在单位 ' + esc(u.units.join('、')) + '——以最早条目单位「' + esc(u.kept) + '」编入，如需修正请在名单页调整。</li>');
+  });
+  box.style.display = parts.length ? '' : 'none';
+  box.innerHTML = parts.length ? '<b>编入报告</b><ul style="margin:6px 0 0;padding-left:20px">' + parts.join('') + '</ul>' : '';
+}
 
 load().catch(function (e) { document.getElementById('reg-list').innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; });
 {% endblock %}

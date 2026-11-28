@@ -5082,6 +5082,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
     submit_code = "BM" + secrets.token_hex(3).upper()
     ins, new_ins, problems, seen = 0, 0, [], set()
     merged_codes = []   # R148：合并进已有报名时，沿用旧提交码——否则响应码查无记录（幽灵码）
+    merged_ids = []     # R152：被合并的已有条目 id（查重警告也覆盖它们）
     for m in members:
         name = str(m.get("name") or "").strip()
         gender = str(m.get("gender") or "").strip()
@@ -5107,6 +5108,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
                 "AND COALESCE(contact_phone,'')=? ORDER BY id LIMIT 1",
                 (competition_id, name, contact_phone)).fetchone())
         if existing:
+            merged_ids.append(existing["id"])
             if existing["submit_code"] and existing["submit_code"] not in merged_codes:
                 merged_codes.append(existing["submit_code"])
             merged = list(dict.fromkeys(
@@ -5144,8 +5146,27 @@ async def api_register_submit(competition_id: int, request: Request = None):
         problems.append("已有报名已合并（提交码 %s）" % "、".join(merged_codes))
     _audit("报名提交", "register_submit", "comp:{0}".format(competition_id),
            "{0} 模式 {1} 条（提交码 {2}）".format(mode, ins, final_code), _client_ip(request))
+    # R152 跨提交码查重警告：同一选手/同一搭档组合已在他处报名（其他手机号/其他单位/
+    # 互报）——不阻断提交（是否重复由管理员裁决），但让提交者当场知情。
+    warnings = []
+    touched = [r["id"] for r in db.rows(conn.execute(
+        "SELECT id FROM registrations WHERE competition_id=? AND submit_code=?",
+        (competition_id, final_code)))] + merged_ids
+    if touched:
+        cmap = _reg_conflicts(conn, competition_id)
+        for rid in touched:
+            c = cmap.get(str(rid))
+            if not c:
+                continue
+            for typ in c["types"]:
+                msg = {"dup_pair": "该搭档组合已在其他报名中出现（可能为选手与舞伴互报）",
+                       "dup_person": "该选手姓名已有其他报名条目",
+                       "unit_conflict": "该选手被报在不同单位（一人只能属于一个单位）",
+                       "imported_conflict": "该选手同项目已在正式名单中"}.get(typ, typ)
+                if msg not in warnings:
+                    warnings.append(msg)
     return {"ok": True, "count": ins, "submit_code": final_code,
-            "merged": len(merged_codes), "problems": problems}
+            "merged": len(merged_codes), "problems": problems, "warnings": warnings}
 
 
 # ---------------- R142 设项（项目编号=自然数，筹备期在「设项与报名」维护） ----------------
@@ -5170,6 +5191,11 @@ async def api_projects_add(competition_id: int, request: Request = None):
         code = str(nxt)   # R137 口径：项目编号=自然数
     if code in existing:
         raise HTTPException(status_code=400, detail="项目编号已存在: " + code)
+    # R152：同名项目拒绝——报名 chips 按名称选择，同名会让选手无法分清（也不同号去重）
+    dup = db.rowdict(conn.execute(
+        "SELECT code FROM projects WHERE competition_id=? AND name=?", (competition_id, name)).fetchone())
+    if dup:
+        raise HTTPException(status_code=400, detail="同名项目已存在: %s（编号 %s）" % (name, dup["code"]))
     if not re.match(r"^[A-Za-z0-9\u4e00-\u9fff-]{1,20}$", code):
         raise HTTPException(status_code=400, detail="项目编号限 1-20 位字母/数字/汉字/连字符")
     conn.execute("INSERT INTO projects(competition_id, code, name) VALUES(?,?,?)",
@@ -5213,7 +5239,8 @@ async def api_register_status(competition_id: int, request: Request = None, code
         "SELECT name, unit, partner, projects, status, review_note, created_at, mode FROM registrations "
         "WHERE competition_id=? AND submit_code=? ORDER BY id", (competition_id, code)))
     st_map = {"pending": "待审核", "approved": "已通过", "rejected": "未通过", "imported": "已编入名单"}
-    return {"ok": bool(rows), "entries": [
+    return {"ok": bool(rows), "pnames": _project_names(db.get_db(), competition_id),   # R152：进度表项目显示名称而非编号
+            "entries": [
         {"name": r["name"], "unit": r["unit"], "partner": r["partner"],
          "projects": [p for p in (r["projects"] or "").split(",") if p],
          "status": r["status"], "status_label": st_map.get(r["status"], r["status"]),
@@ -5475,6 +5502,89 @@ async def registrations_page(request: Request, competition_id: int):
     return templates.TemplateResponse(request, "registrations.html", {"request": request, "comp": comp})
 
 
+def _reg_norm(name):
+    """R152 报名查重的姓名归一：去空格/全角空格。"""
+    return re.sub(r"[\s\u3000]+", "", str(name or ""))
+
+
+def _reg_conflicts(conn, competition_id):
+    """R152 报名冲突扫描（管理员确认与编入去重的单一来源）。
+
+    口径：
+    - 重复搭档（dup_pair）：两条报名的无序 {选手, 搭档} 组合相同且项目有交集
+      ——典型场景是选手与舞伴各自用链接互报（跨提交码/跨单位）。
+    - 同名多报（dup_person）：同一选手姓名作为「选手」出现在 2+ 条报名（同联系方式
+      的重复在提交时已合并；这里抓的是跨手机号/跨单位/跨模式）。
+    - 单位冲突（unit_conflict）：同一选手姓名在多条报名中归属不同单位
+      ——一人只能属于一个单位，编入时以最早条目为准并报告。
+    - 已在名单（imported_conflict）：待审/已通过条目的选手+项目已在正式名单中。
+    返回 {str(reg_id): {"types": [...], "related": [相关条目 id], "note": "…"}}，
+    只含存在冲突的条目；rejected 不参与判定。"""
+    rows = db.rows(conn.execute(
+        "SELECT * FROM registrations WHERE competition_id=? AND status!='rejected' ORDER BY id",
+        (competition_id,)))
+    imported = db.rows(conn.execute(
+        "SELECT number, name, project_code FROM competitors WHERE competition_id=?", (competition_id,)))
+    out = {}
+    rows = [dict(r) for r in rows]   # R152：一次性落 dict + 计算字段，供全部判定循环复用
+    by_person = {}
+    by_pair = {}
+    for r in rows:
+        r["_norm"] = _reg_norm(r["name"])
+        r["_partner_norm"] = _reg_norm(r["partner"])
+        r["_projs"] = {p for p in (r["projects"] or "").split(",") if p}
+        r["_unit"] = (r["unit"] or r["unit_self"] or "").strip()
+        by_person.setdefault(r["_norm"], []).append(r)
+        if r["_partner_norm"]:
+            by_pair.setdefault(frozenset((r["_norm"], r["_partner_norm"])), []).append(r)
+
+    def flag(rid, ctype, note, related):
+        d = out.setdefault(str(rid), {"types": [], "related": [], "note": ""})
+        if ctype not in d["types"]:
+            d["types"].append(ctype)
+        for x in related:
+            if x not in d["related"]:
+                d["related"].append(x)
+        d["note"] = note
+
+    # 重复搭档（互报）
+    for key, lst in by_pair.items():
+        if len(lst) < 2:
+            continue
+        for i, a in enumerate(lst):
+            others = [b for j, b in enumerate(lst) if j != i]
+            overlap = [b for b in others if a["_projs"] & b["_projs"]]
+            if overlap:
+                rel = [b["id"] for b in overlap]
+                flag(a["id"], "dup_pair",
+                     "同一搭档组合重复报名（与 %s）" % "、".join("#%d %s" % (b["id"], b["submit_code"] or "?") for b in overlap),
+                     rel)
+    # 同名多报 + 单位冲突
+    for name, lst in by_person.items():
+        if len(lst) > 1:
+            for a in lst:
+                others = [b for b in lst if b["id"] != a["id"]]
+                flag(a["id"], "dup_person",
+                     "同名选手有多条报名（%s）" % "、".join("#%d(%s)" % (b["id"], b["unit"] or b["unit_self"] or "个人") for b in others[:3]),
+                     [b["id"] for b in others])
+            units = {b["_unit"] for b in lst if b["_unit"]}
+            if len(units) > 1:
+                for a in lst:
+                    flag(a["id"], "unit_conflict",
+                         "同一选手被报在不同单位：%s（编入以最早条目为准）" % "、".join(sorted(units)),
+                         [b["id"] for b in lst if b["id"] != a["id"]])
+    # 已在名单
+    for r in rows:
+        if r["status"] == "imported":
+            continue
+        hit = [c for c in imported if _reg_norm(c["name"]) == r["_norm"] and c["project_code"] in r["_projs"]]
+        if hit:
+            flag(r["id"], "imported_conflict",
+                 "该选手 %s 项目已在正式名单中（背号 %s）" % ("、".join(sorted(c["project_code"] for c in hit)), hit[0]["number"]),
+                 [])
+    return out
+
+
 @app.get("/api/events/{competition_id}/registrations")
 async def api_registrations_list(competition_id: int, request: Request = None):
     require_admin(request)
@@ -5495,6 +5605,7 @@ async def api_registrations_list(competition_id: int, request: Request = None):
             "reg_unit_code_set": bool(comp.get("reg_unit_code")),
             "projects": _reg_proj_list(conn, competition_id),
             "pnames": pnames, "stats": stats,
+            "conflicts": _reg_conflicts(conn, competition_id),
             "rows": [dict(r) for r in rows]}
 
 
@@ -5547,8 +5658,15 @@ async def api_registrations_review(competition_id: int, request: Request = None)
 
 @app.post("/api/events/{competition_id}/registrations/convert")
 async def api_registrations_convert(competition_id: int, request: Request = None):
-    """审核通过 → 转正式名单：为每条通过记录分配背号（从起点号或现有最大号+1 顺延），
-    每条记录按所选项目各生成一行 competitors（同号多项目）。"""
+    """审核通过 → 转正式名单（R152 同人一号口径）：
+
+    - 一人一号：同一选手姓名的多条报名合并为一个背号（项目并集，各项目一行、
+      搭档按各自条目填写）；此前每条一个号，同名跨条目会违反一人一号。
+    - 重复搭档去重：无序 {选手, 搭档} 相同且项目有交集的报名（选手与舞伴互报）只编入
+      最早一条，其余条目标记「已编入（重复跳过）」并报告——裁判名单/检录名单不出现同对两组号。
+    - 单位冲突：同名多单位时以最早条目为单位编入，报告冲突供管理员事后修正名单。
+    - 幂等保护：选手+项目已在正式名单（如重复点击/已导入 CSV）→ 跳过该行并报告。
+    """
     s = require_admin(request)
     ca = _compadmin(request)
     if ca and ca["comp_id"] != competition_id:
@@ -5563,6 +5681,34 @@ async def api_registrations_convert(competition_id: int, request: Request = None
         rows = [r for r in rows if r["id"] in want]
     if not rows:
         raise HTTPException(status_code=400, detail="没有待转化的「已通过」报名")
+
+    # ① 重复搭档去重（互报）：同对同项目 → 保留最早，其余整条跳过
+    by_pair = {}
+    ordered = []
+    skipped = []   # {reg, name, code, reason}
+    for r in rows:
+        r = dict(r)
+        pn = _reg_norm(r["partner"])
+        if pn:
+            key = frozenset((_reg_norm(r["name"]), pn))
+            projs = {x for x in (r["projects"] or "").split(",") if x}
+            dup = None
+            for prev in by_pair.get(key, []):
+                if projs & {x for x in (prev["projects"] or "").split(",") if x}:
+                    dup = prev
+                    break
+            if dup is not None:
+                skipped.append({"id": r["id"], "name": r["name"], "code": r["submit_code"] or "",
+                                "reason": "重复报名：与 #%d（%s）同一搭档组合且项目相同，未编入"
+                                          % (dup["id"], dup["submit_code"] or "?")})
+                conn.execute("UPDATE registrations SET status='imported', "
+                             "review_note=COALESCE(review_note,'')||?, reviewed_at=datetime('now','localtime') WHERE id=?",
+                             ("｜自动跳过：重复报名（与 #%d 同搭档同项目，未编入）" % dup["id"], r["id"]))
+                continue
+            by_pair.setdefault(key, []).append(r)
+        ordered.append(r)
+
+    # ② 同人一号分组（按归一姓名），组内按条目序取单位/项目并集
     start = body.get("start_number")
     known = {r["number"] for r in db.rows(conn.execute(
         "SELECT number FROM competitors WHERE competition_id=?", (competition_id,)))}
@@ -5573,30 +5719,59 @@ async def api_registrations_convert(competition_id: int, request: Request = None
         except (TypeError, ValueError):
             pass
     nxt = int(start) if start and str(start).isdigit() and int(start) > 0 else maxn + 1
+    existing_comps = db.rows(conn.execute(
+        "SELECT name, project_code FROM competitors WHERE competition_id=?", (competition_id,)))
+    have = {(_reg_norm(c["name"]), c["project_code"]) for c in existing_comps}
+
+    groups = {}
+    for r in ordered:
+        groups.setdefault(_reg_norm(r["name"]), []).append(r)
     created, used = 0, []
-    for r in rows:
+    unit_conflicts = []
+    for norm_name, grp in sorted(groups.items(), key=lambda kv: kv[1][0]["id"]):
         while str(nxt) in known:
             nxt += 1
         num = str(nxt)
         known.add(num)
         used.append(num)
-        for proj in [p for p in (r["projects"] or "").split(",") if p]:
-            conn.execute(
-                "INSERT INTO competitors(competition_id, number, project_code, name, unit, role, partner, partner_unit, partner_role) "
-                "VALUES(?,?,?,?,?,?,?,?,?)",
-                (competition_id, num, proj, r["name"], r["unit"] or r["unit_self"], r["role"],
-                 r["partner"], r["partner_unit"], r["partner_role"]))
-            created += 1
-        conn.execute("UPDATE registrations SET status='imported', reviewed_at=datetime('now','localtime') WHERE id=?",
-                     (r["id"],))
+        units = {((r["unit"] or r["unit_self"]) or "").strip() for r in grp}
+        units.discard("")
+        unit = ((grp[0]["unit"] or grp[0]["unit_self"]) or "").strip()
+        if len(units) > 1:
+            unit_conflicts.append({"name": grp[0]["name"], "units": sorted(units),
+                                   "kept": unit, "numbers": [r["id"] for r in grp]})
+        seen_projs = set()
+        for r in grp:
+            for proj in [x for x in (r["projects"] or "").split(",") if x]:
+                if (_reg_norm(r["name"]), proj) in have:
+                    skipped.append({"id": r["id"], "name": r["name"], "code": r["submit_code"] or "",
+                                    "reason": "项目 %s 已在正式名单中（幂等跳过）" % proj})
+                    continue
+                have.add((_reg_norm(r["name"]), proj))
+                if proj in seen_projs:
+                    skipped.append({"id": r["id"], "name": r["name"], "code": r["submit_code"] or "",
+                                    "reason": "项目 %s 与条目 #%d 重复，未重复编入" % (proj, grp[0]["id"])})
+                    continue
+                seen_projs.add(proj)
+                conn.execute(
+                    "INSERT INTO competitors(competition_id, number, project_code, name, unit, role, partner, partner_unit, partner_role) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)",
+                    (competition_id, num, proj, r["name"], unit, r["role"],
+                     r["partner"], r["partner_unit"], r["partner_role"]))
+                created += 1
+        for r in grp:
+            conn.execute("UPDATE registrations SET status='imported', reviewed_at=datetime('now','localtime') WHERE id=?",
+                         (r["id"],))
         nxt += 1
     conn.commit()
     _audit(_actor_name(s), "reg_convert", "comp:{0}".format(competition_id),
-           "转化 {0} 条报名 → {1} 行名单（号 {2}…）".format(len(rows), created, used[0] if used else "-"),
+           "转化 {0} 条报名 → {1} 人 {2} 行名单（号 {3}…；跳过 {4}，单位冲突 {5}）".format(
+               len(rows), len(groups), created, used[0] if used else "-", len(skipped), len(unit_conflicts)),
            _client_ip(request))
     sse.bus.publish(competition_id, "schedule_changed", {"converted": len(rows)})
-    return {"ok": True, "entries": len(rows), "rows": created,
-            "numbers": used[:20], "next": nxt}
+    return {"ok": True, "entries": len(rows), "persons": len(groups), "rows": created,
+            "numbers": used[:20], "next": nxt,
+            "skipped": skipped, "unit_conflicts": unit_conflicts}
 
 
 @app.get("/api/events/{competition_id}/registrations/export")
