@@ -55,8 +55,8 @@ def env():
     r = req("POST", "/api/events", json={"name": "去重回归赛", "date": "", "location": ""}, role="admin")
     cid = r.json()["id"]
     req("POST", "/api/events/%d/activate" % cid, role="admin")
-    for name in ("华尔兹单项", "恰恰单项", "团体舞"):
-        req("POST", "/api/events/%d/projects" % cid, json={"name": name}, role="admin")
+    for name, pf in (("华尔兹单项", "double"), ("恰恰单项", "double"), ("团体舞", "group")):
+        req("POST", "/api/events/%d/projects" % cid, json={"name": name, "pform": pf}, role="admin")
     r = req("POST", "/api/events/%d/registrations/settings" % cid,
             json={"reg_open": True, "reg_modes": ["individual", "unit"], "reg_note": "", "reg_unit_code": ""},
             role="admin")

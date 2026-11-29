@@ -1451,3 +1451,35 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
 /* R153 设项表单：舞种 chips / 项目画像行 */
 .dance-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .pj-desc { font-size: .88rem; max-width: 420px; }
+
+/* R154 设项：参赛形式 segmented + 批量生成面板 + 响应式 */
+.pform-seg { display: flex; gap: 0; }
+.pform-seg button { flex: 1; padding: 9px 12px; border: 1px solid var(--line-strong); background: var(--card);
+  font-weight: 700; color: var(--ink-soft); }
+.pform-seg button:first-child { border-radius: 8px 0 0 8px; }
+.pform-seg button:last-child { border-radius: 0 8px 8px 0; }
+.pform-seg button + button { border-left: none; }
+.pform-seg button.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+.pj-batch, .pj-single { margin: 10px 0 0; padding: 10px 14px; }
+.pj-batch summary, .pj-single summary { cursor: pointer; }
+.pj-batch textarea, .pj-single textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px;
+  font-family: inherit; font-size: .92rem; line-height: 1.5; }
+.pj-batch .reg-grid { grid-template-columns: 1fr 1.4fr; }
+.pj-batch-out { border-top: 1px dashed var(--line, #ddd); padding-top: 6px; white-space: normal; }
+@media (max-width: 640px) {
+  .pj-batch .reg-grid { grid-template-columns: 1fr; }
+  #reg-list { overflow-x: auto; }
+  #reg-list table { min-width: 880px; }
+  .pj-desc { max-width: none; }
+}
+
+/* R154 报名页：舞伴必填提示 + 形式标签 */
+.pp-req { color: var(--acc) !important; font-weight: 700; }
+.pp-req::after { content: " *"; }
+.pform-hint { border-left: 3px solid var(--warn, #d97706); padding: 4px 8px; margin: 4px 0; font-size: .85rem; }
+@media (max-width: 640px) {
+  .pp-list { max-height: 260px; }
+  .proj-item .pp-main b { font-size: .95rem; }
+}
+.proj-item input[type="checkbox"] { flex: 0 0 auto; margin: 0; }
+.proj-item .pp-main { flex: 1; min-width: 0; }

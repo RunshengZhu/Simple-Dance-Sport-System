@@ -5015,20 +5015,99 @@ def _dance_cats(dances):
     return out or ["未标注"]
 
 
+_PFORMS = {"single": "单人", "double": "双人", "group": "集体"}
+
+
 def _reg_proj_list(conn, competition_id):
-    """R153：报名页项目列表带画像——舞种/类别/集体标记/说明 + 推导大类。"""
+    """R153/R154：报名页项目列表带画像——舞种/类别/参赛形式/说明 + 推导大类。"""
     out = []
     for r in db.rows(conn.execute(
-            "SELECT code, name, dances, category, is_group, note FROM projects WHERE competition_id=? ORDER BY code",
+            "SELECT code, name, dances, category, is_group, pform, note FROM projects WHERE competition_id=? ORDER BY code",
             (competition_id,))):
         dances = [d.strip() for d in (r["dances"] or "").split(",") if d.strip()]
         if not dances:
             dances = _infer_dances(r["name"])
+        pform = r["pform"] or ("group" if r["is_group"] else "")
         out.append({"code": r["code"], "name": (r["name"] or r["code"]),
                     "dances": dances, "category": (r["category"] or "").strip(),
+                    "pform": pform, "pform_label": _PFORMS.get(pform, ""),
                     "is_group": bool(r["is_group"]), "note": (r["note"] or "").strip(),
                     "cats": _dance_cats(",".join(dances))})
     return out
+
+
+@app.post("/api/events/{competition_id}/projects/batch")
+async def api_projects_batch(competition_id: int, request: Request = None):
+    """R154 批量设项：组别（类别）× 项目模板 矩阵生成。
+
+    body: {"groups": ["新人组", "标准组"],
+           "templates": [{"name_tpl": "{组别}华尔兹单项", "dances": ["华尔兹"], "pform": "double", "note": ""}]}
+    名称模板支持 {组别} 占位；同名项目自动跳过。一次请求生成全部组合（原子提交）。"""
+    s = require_admin(request)
+    ca = _compadmin(request)
+    if ca and ca["comp_id"] != competition_id:
+        raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
+    body = await request.json()
+    groups = [str(x).strip()[:30] for x in (body.get("groups") or []) if str(x).strip()]
+    templates = body.get("templates") or []
+    if not groups:
+        raise HTTPException(status_code=400, detail="请填写组别（每行一个）")
+    if not isinstance(templates, list) or not templates:
+        raise HTTPException(status_code=400, detail="请填写至少一条项目模板")
+    for i, tpl in enumerate(templates):
+        if not str(tpl.get("name_tpl") or "").strip():
+            raise HTTPException(status_code=400, detail="第 %d 条模板缺名称" % (i + 1))
+        if str(tpl.get("pform") or "") not in _PFORMS:
+            raise HTTPException(status_code=400, detail="第 %d 条模板参赛形式须为 单人/双人/集体" % (i + 1))
+    conn = db.get_db()
+    existing_codes = {r["code"] for r in db.rows(conn.execute(
+        "SELECT code FROM projects WHERE competition_id=?", (competition_id,)))}
+    existing_names = {r["name"] for r in db.rows(conn.execute(
+        "SELECT name FROM projects WHERE competition_id=?", (competition_id,)))}
+    created, skipped = [], []
+    nxt = 1
+    while str(nxt) in existing_codes:
+        nxt += 1
+    for grp in groups:
+        for tpl in templates:
+            name = str(tpl["name_tpl"]).replace("{组别}", grp).strip()[:60]
+            if not name or name == str(tpl["name_tpl"]).strip():
+                name = (grp + name) if name else (grp + "项目")
+            if name in existing_names:
+                skipped.append({"name": name, "group": grp, "reason": "同名项目已存在"})
+                continue
+            dances = tpl.get("dances") or []
+            if isinstance(dances, list):
+                dances = ",".join(str(x).strip() for x in dances if str(x).strip())
+            dances = ",".join(dict.fromkeys(x.strip() for x in str(dances or "").split(",") if x.strip()))[:200]
+            if not dances:
+                dances = ",".join(_infer_dances(name))
+            pform = str(tpl.get("pform"))
+            category = grp
+            note = str(tpl.get("note") or "").strip()[:200]
+            while str(nxt) in existing_codes:
+                nxt += 1
+            code = str(nxt)
+            nxt += 1
+            existing_codes.add(code)
+            existing_names.add(name)
+            conn.execute(
+                "INSERT INTO projects(competition_id, code, name, dances, category, is_group, pform, note) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (competition_id, code, name, dances, category, 1 if pform == "group" else 0, pform, note))
+            created.append({"code": code, "name": name, "group": grp,
+                            "dances": dances, "pform": pform})
+    if not created:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail="没有可生成的项目（全部同名跳过）：" +
+                            "；".join(x["name"] for x in skipped[:5]))
+    conn.commit()
+    _audit(_actor_name(s), "project_batch", "comp:{0}".format(competition_id),
+           "批量生成 {0} 个项目（组别 {1} × 模板 {2}，跳过 {3}）".format(
+               len(created), len(groups), len(templates), len(skipped)), _client_ip(request))
+    sse.bus.publish(competition_id, "schedule_changed", {"project_batch": len(created)})
+    return {"ok": True, "created": created[:40], "skipped": skipped[:20],
+            "created_n": len(created), "skipped_n": len(skipped)}
 
 
 @app.put("/api/events/{competition_id}/projects/{code}")
@@ -5062,10 +5141,13 @@ async def api_projects_update(competition_id: int, code: str, request: Request =
     if not dances:
         dances = ",".join(_infer_dances(name))
     category = str(body.get("category") if body.get("category") is not None else row["category"] or "").strip()[:30]
-    is_group = 1 if body.get("is_group", row["is_group"]) else 0
+    pform = str(body.get("pform") if body.get("pform") is not None else row["pform"] or "").strip()
+    if pform not in _PFORMS:
+        raise HTTPException(status_code=400, detail="参赛形式必填：单人 / 双人 / 集体")
+    is_group = 1 if pform == "group" else 0
     note = str(body.get("note") if body.get("note") is not None else row["note"] or "").strip()[:200]
-    conn.execute("UPDATE projects SET name=?, dances=?, category=?, is_group=?, note=? WHERE competition_id=? AND code=?",
-                 (name, dances, category, is_group, note, competition_id, code))
+    conn.execute("UPDATE projects SET name=?, dances=?, category=?, is_group=?, pform=?, note=? WHERE competition_id=? AND code=?",
+                 (name, dances, category, is_group, pform, note, competition_id, code))
     conn.commit()
     _audit(_actor_name(s), "project_update", "comp:{0}".format(competition_id),
            "{0} {1}（舞种 {2} / 类别 {3}）".format(code, name, dances or "-", category or "-"), _client_ip(request))
@@ -5217,6 +5299,13 @@ async def api_register_submit(competition_id: int, request: Request = None):
     # R152 跨提交码查重警告：同一选手/同一搭档组合已在他处报名（其他手机号/其他单位/
     # 互报）——不阻断提交（是否重复由管理员裁决），但让提交者当场知情。
     warnings = []
+    # R154 双人项目搭档提醒：勾选了双人项目但未填舞伴 → 当场提示
+    pform_by_code = {p["code"]: p.get("pform") for p in _reg_proj_list(conn, competition_id)}
+    for m in members:
+        has_double = any(pform_by_code.get(x) == "double" for x in (m.get("projects") or []))
+        if has_double and not str(m.get("partner") or "").strip():
+            warnings.append("%s 报名了双人项目但未填舞伴姓名——双人项目以男伴背号编入，请补填舞伴" %
+                            (str(m.get("name") or "该选手")))
     touched = [r["id"] for r in db.rows(conn.execute(
         "SELECT id FROM registrations WHERE competition_id=? AND submit_code=?",
         (competition_id, final_code)))] + merged_ids
@@ -5266,7 +5355,7 @@ async def api_projects_add(competition_id: int, request: Request = None):
         raise HTTPException(status_code=400, detail="同名项目已存在: %s（编号 %s）" % (name, dup["code"]))
     if not re.match(r"^[A-Za-z0-9\u4e00-\u9fff-]{1,20}$", code):
         raise HTTPException(status_code=400, detail="项目编号限 1-20 位字母/数字/汉字/连字符")
-    # R153 项目画像：舞种（未填按名称推断）/类别/集体标记/说明
+    # R153/R154 项目画像：舞种（未填按名称推断）/类别/参赛形式（必填）/说明
     dances = body.get("dances")
     if isinstance(dances, list):
         dances = ",".join(str(x).strip() for x in dances if str(x).strip())
@@ -5274,10 +5363,13 @@ async def api_projects_add(competition_id: int, request: Request = None):
     if not dances:
         dances = ",".join(_infer_dances(name))
     category = str(body.get("category") or "").strip()[:30]
-    is_group = 1 if body.get("is_group") else 0
+    pform = str(body.get("pform") or "").strip()
+    if pform not in _PFORMS:
+        raise HTTPException(status_code=400, detail="参赛形式必填：单人 / 双人 / 集体")
+    is_group = 1 if pform == "group" else 0
     note = str(body.get("note") or "").strip()[:200]
-    conn.execute("INSERT INTO projects(competition_id, code, name, dances, category, is_group, note) VALUES(?,?,?,?,?,?,?)",
-                 (competition_id, code, name, dances, category, is_group, note))
+    conn.execute("INSERT INTO projects(competition_id, code, name, dances, category, is_group, pform, note) VALUES(?,?,?,?,?,?,?,?)",
+                 (competition_id, code, name, dances, category, is_group, pform, note))
     conn.commit()
     _audit(_actor_name(s), "project_add", "comp:{0}".format(competition_id),
            "{0} {1}".format(code, name), _client_ip(request))

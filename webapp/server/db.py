@@ -223,7 +223,10 @@ def init_db():
         if "category" not in pj_cols:
             conn.execute("ALTER TABLE projects ADD COLUMN category TEXT DEFAULT ''")  # 类别（新人组/标准组/高校组/专业组…自由填写）
         if "is_group" not in pj_cols:
-            conn.execute("ALTER TABLE projects ADD COLUMN is_group INTEGER DEFAULT 0")  # 集体项目
+            conn.execute("ALTER TABLE projects ADD COLUMN is_group INTEGER DEFAULT 0")  # 集体项目（兼容保留；R154 起以 pform 为准）
+        if "pform" not in pj_cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN pform TEXT DEFAULT ''")   # R154 参赛形式（single/double/group，必填）
+            conn.execute("UPDATE projects SET pform='group' WHERE COALESCE(is_group,0)=1")  # 旧数据回填
         if "note" not in pj_cols:
             conn.execute("ALTER TABLE projects ADD COLUMN note TEXT DEFAULT ''")      # 面向报名者的项目说明
     # R71 组合语义：搭档姓名（展示列）。背番号仍一人一号（双人项目以男选手号为准，

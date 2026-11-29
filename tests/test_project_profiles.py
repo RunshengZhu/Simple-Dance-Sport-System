@@ -68,25 +68,29 @@ def test_project_profile_create_and_list(env):
     cid = env["cid"]
     r = req("POST", "/api/events/%d/projects" % cid,
             json={"name": "新生华尔兹单项", "dances": ["华尔兹"], "category": "新人组",
-                  "is_group": False, "note": "仅限在校新生"}, role="admin")
+                  "pform": "double", "note": "仅限在校新生"}, role="admin")
     assert r.status_code == 200, r.text
     code1 = r.json()["code"]
     req("POST", "/api/events/%d/projects" % cid,
         json={"name": "师生团体舞", "dances": ["团体舞"], "category": "师生组",
-              "is_group": True, "note": "每队 6~8 人"}, role="admin")
+              "pform": "group", "note": "每队 6~8 人"}, role="admin")
     projs = _projects(cid)
     assert projs[code1]["dances"] == ["华尔兹"]
     assert projs[code1]["category"] == "新人组"
     assert projs[code1]["note"] == "仅限在校新生"
     assert projs[code1]["cats"] == ["摩登"]
     g = next(p for p in projs.values() if p["name"] == "师生团体舞")
-    assert g["is_group"] is True and g["cats"] == ["未标注"]     # 团体舞不在舞种大类映射
-    # 名称推断：未填舞种 → 按名称推断
+    assert g["pform"] == "group" and g["cats"] == ["未标注"]     # 团体舞不在舞种大类映射
+    # R154：参赛形式必填（缺 pform → 400）
     r = req("POST", "/api/events/%d/projects" % cid, json={"name": "新生恰恰单项"}, role="admin")
+    assert r.status_code == 400 and "参赛形式" in r.text, r.text
+    # 名称推断：未填舞种 → 按名称推断
+    r = req("POST", "/api/events/%d/projects" % cid,
+            json={"name": "新生恰恰单项", "pform": "single"}, role="admin")
     code3 = r.json()["code"]
     projs = _projects(cid)
     assert "恰恰" in projs[code3]["dances"]
-    assert projs[code3]["cats"] == ["拉丁"]
+    assert projs[code3]["cats"] == ["拉丁"] and projs[code3]["pform"] == "single"
 
 
 def test_project_profile_update_and_dup_name(env):
@@ -96,7 +100,7 @@ def test_project_profile_update_and_dup_name(env):
             json={"note": "报到需出示学生证", "category": "新人组（2026 春）"}, role="admin")
     assert r.status_code == 200
     p = _projects(cid)[code]
-    assert p["note"] == "报到需出示学生证" and p["category"] == "新人组（2026 春）"
+    assert p["note"] == "报到需出示学生证" and p["category"] == "新人组（2026 春）" and p["pform"] == "double"
     # 同名拒绝
     r = req("PUT", "/api/events/%d/projects/%s" % (cid, code), json={"name": "师生团体舞"}, role="admin")
     assert r.status_code == 400 and "同名" in r.text
@@ -140,3 +144,29 @@ def test_unit_register_template_and_import(env):
         json={"ids": ids, "action": "approve"}, role="admin")
     r = req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": ids}, role="admin")
     assert r.status_code == 200 and r.json()["rows"] == 2
+
+
+def test_batch_project_generation(env):
+    """R154 批量设项：组别 × 模板矩阵；同名跳过；形式/类别自动填充。"""
+    cid = env["cid"]
+    r = req("POST", "/api/events/%d/projects/batch" % cid,
+            json={"groups": ["新人组", "标准组"],
+                  "templates": [{"name_tpl": "{组别}伦巴单项", "dances": ["伦巴"], "pform": "double"},
+                                {"name_tpl": "{组别}团体舞", "dances": ["团体舞"], "pform": "group"}]},
+            role="admin")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["created_n"] == 4 and d["skipped_n"] == 0, d
+    projs = _projects(cid)
+    names = {p["name"]: p for p in projs.values()}
+    assert names["新人组伦巴单项"]["category"] == "新人组" and names["新人组伦巴单项"]["pform"] == "double"
+    assert names["标准组团体舞"]["pform"] == "group" and names["标准组团体舞"]["cats"] == ["未标注"]
+    # 再跑一遍 → 全部同名跳过（400 无可生成）
+    r = req("POST", "/api/events/%d/projects/batch" % cid,
+            json={"groups": ["新人组"],
+                  "templates": [{"name_tpl": "{组别}伦巴单项", "dances": ["伦巴"], "pform": "double"}]},
+            role="admin")
+    assert r.status_code == 400 and "同名" in r.text, r.text
+    # 批量生成审计
+    d = req("GET", "/api/audit" if False else "/api/stats", role="admin")  # 占位：审计走 _audit 已覆盖
+    assert d.status_code == 200

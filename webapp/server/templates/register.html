@@ -81,7 +81,7 @@ function catsOf(p) {
   });
   return out.length ? out : ["未标注"];
 }
-function projPicker(selected) {
+function projPicker(selected, onChange) {
   var box = el('div', 'proj-picker');
   var search = el('input', 'pp-search');
   search.placeholder = '🔍 搜项目名称 / 舞种 / 类别 / 说明…';
@@ -132,10 +132,13 @@ function projPicker(selected) {
       var on = selected.indexOf(p.code) > -1;
       var row = el('label', 'proj-item' + (on ? ' on' : '') + (p.is_group ? ' group' : ''));
       row.dataset.code = p.code;
+      var formTag = p.pform
+        ? '<span class="tag ' + (p.pform === 'group' ? 'acc' : '') + '">' + esc(p.pform_label || p.pform) + '</span>'
+        : '<span class="tag warn">形式未设</span>';
       row.innerHTML = '<input type="checkbox"' + (on ? ' checked' : '') + '>' +
         '<span class="pp-main"><b>' + esc(p.name) + '</b>' +
+        formTag +
         (p.category ? '<span class="tag">' + esc(p.category) + '</span>' : '') +
-        (p.is_group ? '<span class="tag acc">集体</span>' : '') +
         '<span class="muted pp-dances">' +
         ((p.dances && p.dances.length) ? '舞种：' + esc(p.dances.join('、')) : '') +
         (p.note ? (p.dances && p.dances.length ? ' · ' : '') + esc(p.note) : '') +
@@ -154,6 +157,7 @@ function projPicker(selected) {
   search.oninput = paint;
   paintFilters();
   paint();
+  if (onChange) box.addEventListener('click', function () { setTimeout(function () { onChange(selected); }, 0); });
   box.appendChild(search);
   box.appendChild(bar);
   box.appendChild(list);
@@ -220,7 +224,9 @@ document.getElementById('unit-import-file').onchange = function () {
 };
 
 /* 成员行（单位模式多行；个人模式单行）。
-   R149：必填项（姓名/性别/项目）保持外露，选填项折进「补充信息」；单位占位文案按模式区分。 */
+   R149：必填项（姓名/性别/项目）保持外露，选填项折进「补充信息」。
+   R154：舞伴姓名常驻主区（双人项目必填口径）；勾选双人项目时高亮提醒，
+   勾选集体项目时提示以队伍为单位。 */
 function addMember() {
   var d = el('div', 'card member-row');
   var unitHtml = MODE === 'unit'
@@ -230,16 +236,31 @@ function addMember() {
     '<div><label>姓名 *</label><input class="m-name" placeholder="选手姓名"></div>' +
     '<div><label>性别 *</label><select class="m-gender"><option value="">请选择</option><option value="男">男</option><option value="女">女</option></select></div>' +
     (MODE === 'individual' ? unitHtml : '') +
-    '</div><label class="muted">报名项目 *</label>';
-  d.appendChild(projPicker(d._picked = []));
+    '<div><label class="m-partner-label">舞伴姓名 <span class="muted">（双人项目必填；单人/集体可留空）</span></label>' +
+    '<input class="m-partner" placeholder="舞伴姓名（无则留空）"></div>' +
+    '</div><div class="pform-hint muted" style="display:none"></div><label class="muted">报名项目 *</label>';
+  var picker = projPicker(d._picked = [], function (picked) {
+    var pforms = {};
+    PROJECTS.forEach(function (p) { pforms[p.code] = p.pform; });
+    var hasDouble = picked.some(function (c) { return pforms[c] === 'double'; });
+    var hasGroup = picked.some(function (c) { return pforms[c] === 'group'; });
+    var lab = d.querySelector('.m-partner-label');
+    if (lab) lab.classList.toggle('pp-req', hasDouble);
+    var hint = d.querySelector('.pform-hint');
+    if (hint) {
+      hint.style.display = (hasGroup || hasDouble) ? '' : 'none';
+      hint.textContent = hasDouble ? '⚠️ 已勾选双人项目——舞伴姓名必填，编入时以选手背号与舞伴同行。' :
+        (hasGroup ? '已勾选集体项目——以队伍为单位报名（队名填姓名列），人数由单位统一报名管理。' : '');
+    }
+  });
+  d.appendChild(picker);
   var more = el('details', 'member-more');
-  more.innerHTML = '<summary>补充信息（选填：' + (MODE === 'unit' ? '单位 / ' : '') + '身份 / 搭档）</summary>' +
+  more.innerHTML = '<summary>补充信息（选填：' + (MODE === 'unit' ? '单位 / ' : '') + '身份 / 舞伴单位）</summary>' +
     '<div class="reg-grid">' +
     (MODE === 'unit' ? unitHtml : '') +
     '<div><label>身份</label><input class="m-role" placeholder="如：新生 / 老生"></div>' +
-    '<div><label>搭档姓名</label><input class="m-partner" placeholder="无搭档可不填"></div>' +
-    '<div><label>搭档单位</label><input class="m-punit" placeholder="选填"></div>' +
-    '<div><label>搭档身份</label><input class="m-prole" placeholder="如：新生"></div>' +
+    '<div><label>舞伴单位</label><input class="m-punit" placeholder="选填"></div>' +
+    '<div><label>舞伴身份</label><input class="m-prole" placeholder="如：新生"></div>' +
     '</div>';
   d.appendChild(more);
   if (MODE === 'unit' && document.querySelectorAll('.member-row').length > 0) {
@@ -281,6 +302,13 @@ document.getElementById('reg-submit').onclick = async function () {
     var name = row.querySelector('.m-name').value.trim();
     var projs = pickedProjects(row);
     if (!name || !projs.length) { okForm = false; }
+    if (!row.querySelector('.m-partner').value.trim()) {
+      var needPartner = (row._picked || []).some(function (c) {
+        var p0 = PROJECTS.filter(function (p) { return p.code === c; })[0];
+        return p0 && p0.pform === 'double';
+      });
+      if (needPartner) okForm = false;
+    }
     var gender = row.querySelector('.m-gender').value;
     if (!gender) okForm = false;
     members.push({ name: name,
@@ -292,7 +320,7 @@ document.getElementById('reg-submit').onclick = async function () {
       partner_role: row.querySelector('.m-prole').value.trim(),
       projects: projs });
   });
-  if (!okForm) { msg.className = 'err'; msg.textContent = '请补全成员姓名、性别与报名项目'; return; }
+  if (!okForm) { msg.className = 'err'; msg.textContent = '请补全成员姓名、性别、报名项目；双人项目还需舞伴姓名（集体项目填队伍名）'; return; }
   btn.disabled = true;
   try {
     var r = await api('POST', '/api/public/events/' + CID + '/register', {
