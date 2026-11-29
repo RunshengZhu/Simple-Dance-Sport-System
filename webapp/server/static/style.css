@@ -1447,3 +1447,7 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
 .member-more { margin-top: 6px; }
 .member-more summary { cursor: pointer; color: var(--muted); font-size: .88rem; padding: 4px 0; }
 .member-more[open] summary { color: var(--ink-soft); }
+
+/* R153 设项表单：舞种 chips / 项目画像行 */
+.dance-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pj-desc { font-size: .88rem; max-width: 420px; }

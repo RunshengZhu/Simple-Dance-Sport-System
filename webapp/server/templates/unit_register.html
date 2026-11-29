@@ -26,6 +26,9 @@
 
 <div class="card">
   <b>③ 或上传报项 CSV</b>
+  <p class="muted" style="margin:4px 0">统一格式（首行为示例，导入时自动跳过）：<b>姓名, 性别(男/女), 身份, 搭档姓名, 项目编号</b>（多项目用 / 分隔）。
+  <a href="/api/public/events/{{ comp.id }}/unit-register-template" target="_blank">⬇ 下载导入模板</a>。
+  项目编号对照：{% for p in projects %}<b>{{ p.code }}</b>={{ p.name }}{% if p.dances %}（{{ p.dances|join('、') }}{% if p.category %} · {{ p.category }}{% endif %}）{% endif %}{{ "、" if not loop.last }}{% endfor %}</p>
   <p class="muted" style="margin:4px 0 8px">列：姓名、性别（男/女）、身份、搭档姓名、搭档单位、搭档身份，再加项目编号列（列头写项目编号如 1、2，行内填 1 表示报该项目）。</p>
   <input type="file" id="u-csv" accept=".csv">
   <button class="btn" id="u-go">上传导入（同姓名自动合并项目）</button>

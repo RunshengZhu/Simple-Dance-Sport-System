@@ -3113,8 +3113,8 @@ def _import_rows_impl(conn, competition_id, kind, header, data_rows):
                 adv = int(r[i_adv].strip()) if i_adv is not None and i_adv < len(r) and r[i_adv].strip().isdigit() else 0
                 comps = [x.strip() for x in (r[i_comps] if i_comps is not None and i_comps < len(r) else "")
                          .replace("，", ",").split(",") if x.strip()]
-            conn.execute("INSERT OR IGNORE INTO projects(competition_id, code, name) VALUES(?,?,?)",
-                         (competition_id, proj, proj))
+            conn.execute("INSERT OR IGNORE INTO projects(competition_id, code, name, dances) VALUES(?,?,?,?)",
+                         (competition_id, proj, proj, ",".join(_infer_dances(proj))))
             # R73：tmode_raw 已在多值区解析时确定（团体计分列或溢出吞出）——此处不得重复赋值覆盖
             tmode = "freshman_half" if ("老带新" in tmode_raw or tmode_raw == "freshman_half") else "standard"
             cur = conn.execute(
@@ -4999,9 +4999,77 @@ def _reg_settings(comp):
             "unit_code": bool(comp.get("reg_unit_code"))}
 
 
+_DANCE_CATS = ("拉丁", "摩登", "交谊舞")
+
+
+def _dance_cats(dances):
+    """R153 项目舞种 → 大类集合（拉丁/摩登/交谊舞）；无匹配返回未标注。"""
+    out = []
+    for d in (dances or "").split(","):
+        d = d.strip()
+        if not d:
+            continue
+        cat = _KW_CATEGORY.get(d)
+        if cat and cat not in out:
+            out.append(cat)
+    return out or ["未标注"]
+
+
 def _reg_proj_list(conn, competition_id):
-    return [{"code": r["code"], "name": (r["name"] or r["code"])} for r in db.rows(conn.execute(
-        "SELECT code, name FROM projects WHERE competition_id=? ORDER BY code", (competition_id,)))]
+    """R153：报名页项目列表带画像——舞种/类别/集体标记/说明 + 推导大类。"""
+    out = []
+    for r in db.rows(conn.execute(
+            "SELECT code, name, dances, category, is_group, note FROM projects WHERE competition_id=? ORDER BY code",
+            (competition_id,))):
+        dances = [d.strip() for d in (r["dances"] or "").split(",") if d.strip()]
+        if not dances:
+            dances = _infer_dances(r["name"])
+        out.append({"code": r["code"], "name": (r["name"] or r["code"]),
+                    "dances": dances, "category": (r["category"] or "").strip(),
+                    "is_group": bool(r["is_group"]), "note": (r["note"] or "").strip(),
+                    "cats": _dance_cats(",".join(dances))})
+    return out
+
+
+@app.put("/api/events/{competition_id}/projects/{code}")
+async def api_projects_update(competition_id: int, code: str, request: Request = None):
+    """R153 项目画像编辑：舞种（逗号分隔）/类别/集体标记/说明/名称。"""
+    s = require_admin(request)
+    ca = _compadmin(request)
+    if ca and ca["comp_id"] != competition_id:
+        raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
+    body = await request.json()
+    conn = db.get_db()
+    row = db.rowdict(conn.execute(
+        "SELECT * FROM projects WHERE competition_id=? AND code=?", (competition_id, code)).fetchone())
+    if not row:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    name = str(body.get("name") or row["name"] or "").strip()[:60]
+    if not name:
+        raise HTTPException(status_code=400, detail="项目名称必填")
+    dup = db.rowdict(conn.execute(
+        "SELECT code FROM projects WHERE competition_id=? AND name=? AND code!=?",
+        (competition_id, name, code)).fetchone())
+    if dup:
+        raise HTTPException(status_code=400, detail="同名项目已存在: %s（编号 %s）" % (name, dup["code"]))
+    if "dances" in body:
+        dances = body.get("dances")
+        if isinstance(dances, list):
+            dances = ",".join(str(x).strip() for x in dances if str(x).strip())
+        dances = ",".join(dict.fromkeys(x.strip() for x in str(dances or "").split(",") if x.strip()))[:200]
+    else:
+        dances = row["dances"] or ""
+    if not dances:
+        dances = ",".join(_infer_dances(name))
+    category = str(body.get("category") if body.get("category") is not None else row["category"] or "").strip()[:30]
+    is_group = 1 if body.get("is_group", row["is_group"]) else 0
+    note = str(body.get("note") if body.get("note") is not None else row["note"] or "").strip()[:200]
+    conn.execute("UPDATE projects SET name=?, dances=?, category=?, is_group=?, note=? WHERE competition_id=? AND code=?",
+                 (name, dances, category, is_group, note, competition_id, code))
+    conn.commit()
+    _audit(_actor_name(s), "project_update", "comp:{0}".format(competition_id),
+           "{0} {1}（舞种 {2} / 类别 {3}）".format(code, name, dances or "-", category or "-"), _client_ip(request))
+    return {"ok": True, "dances": dances, "category": category}
 
 
 @app.get("/competitions/{competition_id}/register", response_class=HTMLResponse)
@@ -5198,8 +5266,18 @@ async def api_projects_add(competition_id: int, request: Request = None):
         raise HTTPException(status_code=400, detail="同名项目已存在: %s（编号 %s）" % (name, dup["code"]))
     if not re.match(r"^[A-Za-z0-9\u4e00-\u9fff-]{1,20}$", code):
         raise HTTPException(status_code=400, detail="项目编号限 1-20 位字母/数字/汉字/连字符")
-    conn.execute("INSERT INTO projects(competition_id, code, name) VALUES(?,?,?)",
-                 (competition_id, code, name))
+    # R153 项目画像：舞种（未填按名称推断）/类别/集体标记/说明
+    dances = body.get("dances")
+    if isinstance(dances, list):
+        dances = ",".join(str(x).strip() for x in dances if str(x).strip())
+    dances = ",".join(dict.fromkeys(x.strip() for x in str(dances or "").split(",") if x.strip()))[:200]
+    if not dances:
+        dances = ",".join(_infer_dances(name))
+    category = str(body.get("category") or "").strip()[:30]
+    is_group = 1 if body.get("is_group") else 0
+    note = str(body.get("note") or "").strip()[:200]
+    conn.execute("INSERT INTO projects(competition_id, code, name, dances, category, is_group, note) VALUES(?,?,?,?,?,?,?)",
+                 (competition_id, code, name, dances, category, is_group, note))
     conn.commit()
     _audit(_actor_name(s), "project_add", "comp:{0}".format(competition_id),
            "{0} {1}".format(code, name), _client_ip(request))
@@ -5446,6 +5524,21 @@ async def api_unit_register_submit(competition_id: int, unit: str, token: str, r
     return {"ok": True, "added": added, "updated": updated, "problems": problems}
 
 
+@app.get("/api/public/events/{competition_id}/unit-register-template")
+async def api_unit_register_template(competition_id: int, request: Request = None):
+    """R153 单位报名导入模板：统一格式 + 首行示例（用真实项目编号，导入时自动跳过示例行）。"""
+    comp = _public_comp_or_404(competition_id, request)
+    projs = _reg_proj_list(db.get_db(), competition_id)
+    example_codes = "/".join(p["code"] for p in projs[:2]) or "1"
+    lines = [
+        "姓名,性别,身份,搭档姓名,项目编号",
+        "【示例】张三,男,新生,,%s" % example_codes,
+        "（上面示例行仅供对照——填真实队员时请删除或覆盖；多个项目编号用 / 分隔）",
+    ]
+    return Response("\n".join(lines).encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=unit-register-template.csv"})
+
+
 @app.post("/api/public/events/{competition_id}/unit-register/{unit}/{token}/import")
 async def api_unit_register_import(competition_id: int, unit: str, token: str, request: Request = None):
     """单位管理员上传报项 CSV：列（姓名,性别,身份,搭档姓名,搭档单位,搭档身份,项目编号…）。
@@ -5464,18 +5557,39 @@ async def api_unit_register_import(competition_id: int, unit: str, token: str, r
         if c0 not in h:
             raise HTTPException(status_code=400, detail="缺少列: " + c0)
     fixed = ("姓名", "性别", "身份", "搭档姓名", "搭档单位", "搭档身份")
-    proj_cols = [c0 for c0 in h if c0 not in fixed]
-    members, problems = [], []
-    for r in data_rows:
-        def get(c0):
-            return (r[h[c0]].strip() if h.get(c0) is not None and h[c0] < len(r) else "")
-        name = get("姓名")
-        if not name:
-            continue
-        projs = [c0 for c0 in proj_cols if get(c0)]
-        members.append({"name": name, "gender": get("性别"), "role": get("身份"),
-                        "partner": get("搭档姓名"), "partner_unit": get("搭档单位"),
-                        "partner_role": get("搭档身份"), "projects": projs})
+    code_list = {p["code"] for p in _reg_proj_list(conn, competition_id)}
+    if "项目编号" in h:
+        # R153 统一模板格式：项目编号列，多项目用 / 分隔
+        members, problems = [], []
+        for r in data_rows:
+            def get(c0):
+                return (r[h[c0]].strip() if h.get(c0) is not None and h[c0] < len(r) else "")
+            name = get("姓名")
+            if not name or name.startswith("（上面示例行") or name.startswith("【示例】"):
+                continue
+            raw = get("项目编号").replace("／", "/").replace("、", "/").replace(",", "/")
+            projs = [x.strip() for x in raw.split("/") if x.strip()]
+            bad = [x for x in projs if x not in code_list]
+            if bad:
+                problems.append("%s 项目编号无效: %s（可用：%s）" % (name, ",".join(bad[:3]), ",".join(sorted(code_list))))
+                continue
+            members.append({"name": name, "gender": get("性别"), "role": get("身份"),
+                            "partner": get("搭档姓名"), "partner_unit": get("搭档单位"),
+                            "partner_role": get("搭档身份"), "projects": projs})
+    else:
+        # 旧格式：每项目一列，行内标记 1
+        proj_cols = [c0 for c0 in h if c0 not in fixed]
+        members, problems = [], []
+        for r in data_rows:
+            def get(c0):
+                return (r[h[c0]].strip() if h.get(c0) is not None and h[c0] < len(r) else "")
+            name = get("姓名")
+            if not name:
+                continue
+            projs = [c0 for c0 in proj_cols if get(c0)]
+            members.append({"name": name, "gender": get("性别"), "role": get("身份"),
+                            "partner": get("搭档姓名"), "partner_unit": get("搭档单位"),
+                            "partner_role": get("搭档身份"), "projects": projs})
     contact_row = db.rowdict(conn.execute(
         "SELECT contact_name, contact_phone FROM registrations WHERE competition_id=? AND unit=? AND mode='unit' "
         "ORDER BY id DESC LIMIT 1", (competition_id, unit)).fetchone())

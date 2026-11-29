@@ -215,6 +215,17 @@ def init_db():
     judge_cols = {r[1] for r in conn.execute("PRAGMA table_info(judges)")}
     if "unit" not in judge_cols:
         conn.execute("ALTER TABLE judges ADD COLUMN unit TEXT DEFAULT ''")   # R81：裁判单位（可选项；报项导入极简格式）
+    # R153 项目画像：舞种/类别/集体标记/说明——报名页 list 展示、搜索与 tag 过滤的数据基础
+    if "projects" in {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+        pj_cols = {r[1] for r in conn.execute("PRAGMA table_info(projects)")}
+        if "dances" not in pj_cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN dances TEXT DEFAULT ''")    # 项目包含舞种（逗号分隔）
+        if "category" not in pj_cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN category TEXT DEFAULT ''")  # 类别（新人组/标准组/高校组/专业组…自由填写）
+        if "is_group" not in pj_cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN is_group INTEGER DEFAULT 0")  # 集体项目
+        if "note" not in pj_cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN note TEXT DEFAULT ''")      # 面向报名者的项目说明
     # R71 组合语义：搭档姓名（展示列）。背番号仍一人一号（双人项目以男选手号为准，
     # 女伴名挂搭档列；单人项目留空）——计分/检录/晋级/唯一键全部不动。
     comp_cols = {r[1] for r in conn.execute("PRAGMA table_info(competitors)")}

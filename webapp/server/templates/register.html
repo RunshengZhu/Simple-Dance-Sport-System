@@ -28,6 +28,13 @@
 <div id="members"></div>
 <p class="muted">选择项目：点击卡片选中（可多选）。</p>
 <button class="btn secondary" id="add-member" style="display:none">＋ 添加一名成员</button>
+<div id="unit-import" style="display:none;margin:8px 0;border:1px dashed var(--line,#ddd);border-radius:8px;padding:8px 10px">
+  <b>批量导入队员</b>
+  <p class="muted" style="margin:4px 0">统一格式：姓名, 性别(男/女), 身份(选填), 搭档姓名(选填), 项目编号（多个用 / 分隔，编号见下方项目列表）。
+  <a href="/api/public/events/{{ comp.id }}/unit-register-template" target="_blank">下载导入模板（首行为示例）</a></p>
+  <input type="file" id="unit-import-file" accept=".csv">
+  <span id="unit-import-msg" class="muted"></span>
+</div>
 <div class="reg-grid"><div><label>备注</label><input id="f-note" placeholder="选填"></div></div>
 <button class="btn big" id="reg-submit">提交报名</button>
 <div id="reg-msg"></div>
@@ -61,20 +68,156 @@ function el(tag, cls, html) { var d = document.createElement(tag); d.className =
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
   return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
 
-/* 项目多选 chips */
-function projChips(selected) {
-  var box = el('div', 'proj-chips');
-  PROJECTS.forEach(function (p) {
-    var b = el('button', 'proj-chip' + (selected.indexOf(p.code) > -1 ? ' on' : ''), esc(p.name));
-    b.type = 'button'; b.dataset.code = p.code;
-    b.onclick = function () { b.classList.toggle('on'); };
-    box.appendChild(b);
+/* R153 项目选择器：list + 舞种明细/类别/集体标记 + 模糊搜索 + 大类/类别 tag 过滤。
+   项目多时（40+）搜索与过滤是唯一高效路径——chips 平铺在该场景下不可用。 */
+var DANCE_CATS = {"华尔兹": "摩登", "探戈": "摩登", "狐步": "摩登", "快步": "摩登", "维也纳华尔兹": "摩登",
+                  "伦巴": "拉丁", "恰恰": "拉丁", "牛仔": "拉丁", "桑巴": "拉丁", "斗牛": "拉丁",
+                  "平四": "交谊舞", "慢三": "交谊舞", "快三": "交谊舞", "慢四": "交谊舞", "吉特巴": "交谊舞"};
+function catsOf(p) {
+  var out = [];
+  (p.dances || []).forEach(function (d0) {
+    var c = DANCE_CATS[d0];
+    if (c && out.indexOf(c) < 0) out.push(c);
   });
+  return out.length ? out : ["未标注"];
+}
+function projPicker(selected) {
+  var box = el('div', 'proj-picker');
+  var search = el('input', 'pp-search');
+  search.placeholder = '🔍 搜项目名称 / 舞种 / 类别 / 说明…';
+  var bar = el('div', 'pp-filters');
+  var count = el('span', 'muted pp-count');
+  var list = el('div', 'pp-list');
+  var catSel = 'all', katSel = 'all';
+  var catSet = [], katSet = [];
+  PROJECTS.forEach(function (p) {
+    catsOf(p).forEach(function (c) { if (catSet.indexOf(c) < 0) catSet.push(c); });
+    if (p.category && katSet.indexOf(p.category) < 0) katSet.push(p.category);
+  });
+  function chipRow(label, items, get, set) {
+    var wrap = el('div', 'pp-fgroup');
+    wrap.appendChild(el('span', 'pp-flabel', label));
+    items.forEach(function (it) {
+      var b = el('button', 'pp-fchip' + (get() === it ? ' on' : ''), esc(it));
+      b.type = 'button';
+      b.onclick = function () {
+        set(get() === it ? 'all' : it);
+        bar.querySelectorAll('.pp-fchip').forEach(function (x) { x.classList.remove('on'); });
+        paintFilters();
+        paint();
+      };
+      wrap.appendChild(b);
+    });
+    bar.appendChild(wrap);
+  }
+  function paintFilters() {
+    bar.innerHTML = '';
+    chipRow('舞种大类：', ['全部'].concat(catSet), function () { return catSel === 'all' ? '全部' : catSel; },
+            function (v) { catSel = (v === '全部') ? 'all' : v; });
+    if (katSet.length) {
+      chipRow('类别：', ['全部'].concat(katSet), function () { return katSel === 'all' ? '全部' : katSel; },
+              function (v) { katSel = (v === '全部') ? 'all' : v; });
+    }
+  }
+  function paint() {
+    var q = search.value.trim().toLowerCase();
+    list.innerHTML = '';
+    var n = 0;
+    PROJECTS.forEach(function (p) {
+      var hay = (p.name + ' ' + (p.dances || []).join(' ') + ' ' + (p.category || '') + ' ' + (p.note || '')).toLowerCase();
+      if (q && hay.indexOf(q) < 0) return;
+      if (catSel !== 'all' && catsOf(p).indexOf(catSel) < 0) return;
+      if (katSel !== 'all' && p.category !== katSel) return;
+      n += 1;
+      var on = selected.indexOf(p.code) > -1;
+      var row = el('label', 'proj-item' + (on ? ' on' : '') + (p.is_group ? ' group' : ''));
+      row.dataset.code = p.code;
+      row.innerHTML = '<input type="checkbox"' + (on ? ' checked' : '') + '>' +
+        '<span class="pp-main"><b>' + esc(p.name) + '</b>' +
+        (p.category ? '<span class="tag">' + esc(p.category) + '</span>' : '') +
+        (p.is_group ? '<span class="tag acc">集体</span>' : '') +
+        '<span class="muted pp-dances">' +
+        ((p.dances && p.dances.length) ? '舞种：' + esc(p.dances.join('、')) : '') +
+        (p.note ? (p.dances && p.dances.length ? ' · ' : '') + esc(p.note) : '') +
+        ((p.dances && p.dances.length) || p.note ? '' : '（舞种未标注）') + '</span></span>';
+      row.onclick = function (e) {
+        e.preventDefault();
+        var i = selected.indexOf(p.code);
+        if (i > -1) selected.splice(i, 1); else selected.push(p.code);
+        paint();
+      };
+      list.appendChild(row);
+    });
+    if (!n) list.innerHTML = '<div class="muted pp-empty">没有匹配的项目——调整搜索词或筛选条件。</div>';
+    count.textContent = '已选 ' + selected.length + ' · 符合条件 ' + n + ' / 共 ' + PROJECTS.length;
+  }
+  search.oninput = paint;
+  paintFilters();
+  paint();
+  box.appendChild(search);
+  box.appendChild(bar);
+  box.appendChild(list);
+  box.appendChild(count);
   return box;
 }
 function pickedProjects(root) {
-  return Array.prototype.map.call(root.querySelectorAll('.proj-chip.on'), function (b) { return b.dataset.code; });
+  return Array.prototype.map.call(root.querySelectorAll('.proj-item.on'), function (r) { return r.dataset.code; });
 }
+
+/* R153 单位报名模板导入（客户端解析 → 成员行批量生成 → 正常检查后提交） */
+document.getElementById('unit-import-file').onchange = function () {
+  var f = this.files[0];
+  if (!f) return;
+  var rd = new FileReader();
+  rd.onload = function () {
+    var lines = String(rd.result).split(/\r?\n/).map(function (x) { return x.trim(); })
+      .filter(function (x) { return x && !/^姓名\s*,/.test(x) && !/^（/.test(x); });
+    var rows = [];
+    var problems = [];
+    lines.forEach(function (line, i) {
+      var cells = line.split(',').map(function (x) { return x.trim(); });
+      while (cells.length < 5) cells.push('');
+      var name = cells[0], gender = cells[1], role = cells[2], partner = cells[3];
+      var raw = (cells[4] || '').replace(/／/g, '/').replace(/、/g, ',');
+      var projs = raw.split('/').map(function (x) { return x.trim(); }).filter(Boolean);
+      if (name.indexOf('【示例】') === 0) return;   // 模板示例行
+      if (!name) { problems.push('第 ' + (i + 1) + ' 行缺姓名'); return; }
+      if (['男', '女'].indexOf(gender) < 0) { problems.push('第 ' + (i + 1) + ' 行（' + name + '）性别须为 男/女'); }
+      var bad = projs.filter(function (c0) { return !PROJECTS.some(function (p) { return p.code === c0; }); });
+      if (projs.length && bad.length) problems.push('第 ' + (i + 1) + ' 行（' + name + '）项目编号无效: ' + bad.join(','));
+      rows.push({name: name, gender: gender, role: role, partner: partner, projects: projs});
+    });
+    var msg = document.getElementById('unit-import-msg');
+    if (problems.length) { msg.textContent = problems.join('；'); return; }
+    if (!rows.length) { msg.textContent = '未解析到有效行（模板首行示例会被自动跳过）'; return; }
+    document.getElementById('members').innerHTML = '';
+    rows.forEach(function (r0) {
+      addMember();
+      var row0 = document.querySelectorAll('.member-row');
+      var rr = row0[row0.length - 1];
+      rr.querySelector('.m-name').value = r0.name;
+      if (r0.gender === '男' || r0.gender === '女') rr.querySelector('.m-gender').value = r0.gender;
+      if (r0.role) {
+        var det = rr.querySelector('.member-more summary');
+        if (det && !rr.querySelector('.member-more[open]')) det.click();
+        rr.querySelector('.m-role').value = r0.role;
+      }
+      if (r0.partner) {
+        var det2 = rr.querySelector('.member-more summary');
+        if (det2 && !rr.querySelector('.member-more[open]')) det2.click();
+        rr.querySelector('.m-partner').value = r0.partner;
+      }
+      // 项目编号 → picker 勾选（按 data-code 找行）
+      r0.projects.forEach(function (c0) {
+        var item = rr.querySelector('.proj-item[data-code="' + c0.replace(/"/g, '\\"') + '"]');
+        if (item) item.click();
+      });
+    });
+    msg.textContent = '已导入 ' + rows.length + ' 名队员——核对无误后点「提交报名」。';
+    toast('模板导入完成：' + rows.length + ' 名队员', 'ok');
+  };
+  rd.readAsText(f, 'utf-8');
+};
 
 /* 成员行（单位模式多行；个人模式单行）。
    R149：必填项（姓名/性别/项目）保持外露，选填项折进「补充信息」；单位占位文案按模式区分。 */
@@ -88,7 +231,7 @@ function addMember() {
     '<div><label>性别 *</label><select class="m-gender"><option value="">请选择</option><option value="男">男</option><option value="女">女</option></select></div>' +
     (MODE === 'individual' ? unitHtml : '') +
     '</div><label class="muted">报名项目 *</label>';
-  d.appendChild(projChips([]));
+  d.appendChild(projPicker(d._picked = []));
   var more = el('details', 'member-more');
   more.innerHTML = '<summary>补充信息（选填：' + (MODE === 'unit' ? '单位 / ' : '') + '身份 / 搭档）</summary>' +
     '<div class="reg-grid">' +
@@ -116,6 +259,7 @@ function setMode(m) {
   document.getElementById('unit-code-row').style.display = (m === 'unit' && NEED_UNIT_CODE) ? '' : 'none';
   document.getElementById('f-unit-wrap').style.display = m === 'unit' ? '' : 'none';
   document.getElementById('add-member').style.display = m === 'unit' ? '' : 'none';
+  document.getElementById('unit-import').style.display = m === 'unit' ? '' : 'none';
   addMember();
   if (m === 'unit' && !document.getElementById('f-unit').value) {
     /* 单位模式自动把单位名带进首成员 */
