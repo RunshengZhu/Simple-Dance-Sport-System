@@ -1482,4 +1482,126 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
   .proj-item .pp-main b { font-size: .95rem; }
 }
 .proj-item input[type="checkbox"] { flex: 0 0 auto; margin: 0; }
+#reg-form-card .proj-item input[type="checkbox"] { width: 18px; }
+#reg-form-card .proj-picker .pp-search { width: 100%; }
 .proj-item .pp-main { flex: 1; min-width: 0; }
+/* 分段控件（参赛形式）不套表单宽度 */
+.reg-grid .pform-seg { width: 100%; }
+
+/* ================= R155 报名与管理 UI 美化：设计体系 =================
+   目标：控件现代化（圆角/留白/边框层次/焦点态）、布局响应式、信息层级清晰。
+   只作用于报名/审核/设项相关容器（.reg-shell / .card 内既有类），不动全站基础。 */
+
+/* ---- 表单控件通用升级 ---- */
+#reg-form-card input, #reg-form-card select, #reg-form-card textarea,
+#reg-settings input, #reg-settings select, #reg-settings textarea,
+.reg-grid input, .reg-grid select, .proj-picker .pp-search,
+#pj-name, #pj-category, #pj-note, #pj-groups, #pj-tpl,
+#pe-name, #pe-category, #pe-note {
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong, #d8d3c9);
+  border-radius: 10px;
+  background: #fff;
+  font-size: .95rem;
+  transition: border-color .15s, box-shadow .15s;
+  -webkit-appearance: none;
+  appearance: none;
+}
+#reg-form-card select, #reg-form-card input, #reg-settings input,
+.reg-grid input, .reg-grid select {
+  background-image: none;
+}
+/* R155a：checkbox/select 保留原生渲染（appearance:none 会剥掉勾选态） */
+#reg-form-card input[type="checkbox"], #reg-settings input[type="checkbox"],
+.reg-grid input[type="checkbox"], .switch-line input[type="checkbox"] {
+  -webkit-appearance: auto; appearance: auto;
+  width: 18px; height: 18px; accent-color: var(--acc, #c0392b);
+}
+#reg-form-card input:focus, #reg-form-card select:focus, #reg-form-card textarea:focus,
+#reg-settings input:focus, #reg-settings textarea:focus,
+.reg-grid input:focus, .reg-grid select:focus,
+.proj-picker .pp-search:focus,
+#pj-name:focus, #pj-category:focus, #pj-note:focus, #pj-groups:focus, #pj-tpl:focus,
+#pe-name:focus, #pe-category:focus, #pe-note:focus {
+  outline: none;
+  border-color: var(--acc, #c0392b);
+  box-shadow: 0 0 0 3px rgba(192, 57, 43, .12);
+}
+#reg-form-card input::placeholder, #reg-settings input::placeholder,
+.reg-grid input::placeholder, .proj-picker .pp-search::placeholder {
+  color: var(--hint, #b5af9f);
+}
+/* checkbox 现代化（保留原生语义） */
+#reg-settings input[type="checkbox"], .switch-line input[type="checkbox"],
+.proj-item input[type="checkbox"], .r-sel {
+  width: 18px; height: 18px; border-radius: 5px; accent-color: var(--acc, #c0392b);
+  cursor: pointer;
+}
+
+/* ---- 模式切换 tab（个人/单位）胶囊加大 ---- */
+.reg-mode-tabs { display: flex; gap: 10px; margin-bottom: 14px; }
+.reg-tab { padding: 10px 22px; font-size: 1rem; border-radius: 999px; }
+
+/* ---- 成员行卡片化 ---- */
+.member-row { padding: 14px 16px; border: 1px solid var(--line, #e3dfd8); border-left: 4px solid var(--line-strong, #d8d3c9); }
+.member-row:has(.pp-req) { border-left-color: var(--acc, #c0392b); }
+.member-row:has(.pform-hint:not([style*="none"])) { border-left-color: var(--warn, #d97706); }
+
+/* ---- 项目选择器（picker）观感 ---- */
+.proj-picker { background: var(--card2, #f7f5ef); border: 1px solid var(--line, #e3dfd8); border-radius: 12px; padding: 10px; }
+.pp-search { background: #fff; }
+.pp-fchip { border-radius: 999px; padding: 4px 14px; font-weight: 600; transition: all .12s; }
+.pp-fchip:hover { border-color: var(--acc, #c0392b); color: var(--acc, #c0392b); }
+.pp-fchip.on { box-shadow: 0 1px 4px rgba(192, 57, 43, .3); }
+.pp-list { background: #fff; }
+.proj-item { border-radius: 10px; transition: border-color .12s, background .12s; }
+.proj-item:hover { background: #fdf8f6; }
+.proj-item.on { background: #fdf3f1; box-shadow: inset 3px 0 0 var(--acc, #c0392b); }
+.pp-count { display: block; text-align: right; font-size: .85rem; }
+
+/* ---- 审核页：工具栏/统计/列表 ---- */
+#reg-settings, #entry-card, #reg-stats, #convert-report { border-radius: 12px; }
+.status-filter .sf-btn { border-radius: 999px; padding: 6px 16px; font-weight: 600; }
+#r-search { min-width: 200px; border-radius: 10px; padding: 8px 12px; border: 1px solid var(--line-strong, #d8d3c9); }
+#r-filter-st { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line-strong, #d8d3c9); background: #fff; }
+#reg-list table { border-collapse: separate; border-spacing: 0; width: 100%; }
+#reg-list th { position: sticky; top: 0; background: var(--card2, #f7f5ef); z-index: 1;
+  font-size: .82rem; color: var(--ink-soft); text-align: left; }
+#reg-list td { padding: 10px 12px; border-bottom: 1px solid var(--line, #eee9df); vertical-align: top; }
+#reg-list tr:hover td { background: #fbf8f2; }
+#reg-list .tag { margin-right: 2px; }
+.cf-detail .card { background: var(--card2, #f7f5ef); border: 1px solid var(--line, #e3dfd8); }
+
+/* ---- 设项页：批量生成面板/画像表单 ---- */
+.pj-batch { background: linear-gradient(135deg, #fdf8f2, #fbf3ec); border: 1px solid #ecd9c8; border-radius: 14px; }
+.pj-batch summary { list-style: none; }
+.pj-batch summary::-webkit-details-marker { display: none; }
+.pj-batch summary::before { content: "⚡ "; }
+.pj-single { background: var(--card2, #f7f5ef); border: 1px solid var(--line, #e3dfd8); border-radius: 14px; }
+.pj-single summary { list-style: none; cursor: pointer; }
+.pj-single summary::-webkit-details-marker { display: none; }
+#pj-groups, #pj-tpl { font-family: ui-monospace, Menlo, monospace; font-size: .88rem; background: #fff; }
+.pform-seg button { padding: 10px 0; font-size: .95rem; transition: all .12s; }
+#proj-list table { border-collapse: separate; border-spacing: 0; width: 100%; }
+#proj-list td { padding: 10px 12px; border-bottom: 1px solid var(--line, #eee9df); vertical-align: top; }
+#proj-list th { text-align: left; font-size: .82rem; color: var(--ink-soft); }
+#proj-list tr:hover td { background: #fbf8f2; }
+
+/* ---- 按钮：主/次层级 ---- */
+#reg-submit { border-radius: 12px; padding: 13px 26px; font-size: 1.05rem; box-shadow: 0 2px 8px rgba(192,57,43,.25); }
+#reg-submit:active { transform: translateY(1px); }
+#reg-submit:disabled { opacity: .45; box-shadow: none; }
+#c-btn { border-radius: 10px; }
+
+/* ---- 响应式收口 ---- */
+@media (max-width: 640px) {
+  .member-row { padding: 12px; }
+  .reg-mode-tabs { flex-direction: row; }
+  .reg-tab { flex: 1; text-align: center; padding: 10px 8px; }
+  #reg-form-card .reg-grid { grid-template-columns: 1fr; }
+  .proj-picker { padding: 8px; }
+  .pp-fgroup { flex-wrap: nowrap; overflow-x: auto; }
+  .pp-fchip { white-space: nowrap; }
+  #reg-submit { width: 100%; }
+  #reg-settings .reg-grid, #entry-card .reg-grid { grid-template-columns: 1fr; }
+}
