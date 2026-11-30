@@ -59,6 +59,8 @@
     <div><label class="switch-line"><input type="checkbox" id="s-mode-individual"> 个人报名</label></div>
     <div><label class="switch-line"><input type="checkbox" id="s-mode-unit"> 单位报名（批量）</label></div>
     <div><label>单位报名口令（留空 = 不校验）</label><input id="s-unit-code" placeholder="如 XM2026"></div>
+    <div><label>每人限报项目数（0 = 不限）</label><input id="s-max-projects" inputmode="numeric" placeholder="0"></div>
+    <div><label>每单位限报条目数（0 = 不限）</label><input id="s-max-unit" inputmode="numeric" placeholder="0"></div>
   </div>
   <label>报名须知（公示在报名页顶部）</label>
   <textarea id="s-note" rows="3" placeholder="截止时间、资格要求、审核说明等"></textarea>
@@ -129,6 +131,9 @@ async function load() {
   document.getElementById('s-mode-individual').checked = s.modes.indexOf('individual') > -1;
   document.getElementById('s-mode-unit').checked = s.modes.indexOf('unit') > -1;
   document.getElementById('s-note').value = DATA.reg_note || '';
+  var lim = DATA.settings || {};
+  document.getElementById('s-max-projects').value = lim.max_projects || 0;
+  document.getElementById('s-max-unit').value = lim.max_unit_entries || 0;
   renderStats();
   renderList();
 }
@@ -331,6 +336,8 @@ document.getElementById('s-save').onclick = async function () {
   var btnS = this; btnS.disabled = true;
   try {
     await api('POST', '/api/events/' + CID + '/registrations/settings', {
+      max_projects: document.getElementById('s-max-projects').value.trim(),
+      max_unit_entries: document.getElementById('s-max-unit').value.trim(),
       reg_open: document.getElementById('s-open').checked,
       reg_modes: modes,
       reg_note: document.getElementById('s-note').value,

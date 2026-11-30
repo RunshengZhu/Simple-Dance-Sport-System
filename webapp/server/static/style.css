@@ -1422,7 +1422,7 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
 
 /* R149 检录/主持台：当前场次条 + 场次索引项目分组 */
 .now-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px;
-  background: var(--card2, #f7f5ef); border: 1px solid var(--line); border-left: 4px solid var(--acc); border-radius: 8px; }
+  background: var(--gray-soft); border: 1px solid var(--line); border-left: 4px solid var(--acc); border-radius: 8px; }
 .now-line b { font-size: .95rem; }
 .now-line .btn { margin-left: auto; }
 .si-sub { font-size: .8rem; color: var(--muted); margin: 8px 0 4px; font-weight: 600; }
@@ -1501,11 +1501,10 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
   padding: 10px 12px;
   border: 1px solid var(--line-strong, #d8d3c9);
   border-radius: 10px;
-  background: #fff;
+  background: var(--card);
+  color: var(--txt);
   font-size: .95rem;
   transition: border-color .15s, box-shadow .15s;
-  -webkit-appearance: none;
-  appearance: none;
 }
 #reg-form-card select, #reg-form-card input, #reg-settings input,
 .reg-grid input, .reg-grid select {
@@ -1529,7 +1528,7 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
 }
 #reg-form-card input::placeholder, #reg-settings input::placeholder,
 .reg-grid input::placeholder, .proj-picker .pp-search::placeholder {
-  color: var(--hint, #b5af9f);
+  color: var(--hint);
 }
 /* checkbox 现代化（保留原生语义） */
 #reg-settings input[type="checkbox"], .switch-line input[type="checkbox"],
@@ -1548,44 +1547,47 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
 .member-row:has(.pform-hint:not([style*="none"])) { border-left-color: var(--warn, #d97706); }
 
 /* ---- 项目选择器（picker）观感 ---- */
-.proj-picker { background: var(--card2, #f7f5ef); border: 1px solid var(--line, #e3dfd8); border-radius: 12px; padding: 10px; }
-.pp-search { background: #fff; }
-.pp-fchip { border-radius: 999px; padding: 4px 14px; font-weight: 600; transition: all .12s; }
-.pp-fchip:hover { border-color: var(--acc, #c0392b); color: var(--acc, #c0392b); }
+.proj-picker { background: var(--gray-soft); border: 1px solid var(--line, #e3dfd8); border-radius: 12px; padding: 10px; }
+.pp-search { background: var(--card); color: var(--txt); }
+.pp-fchip { border-radius: 999px; padding: 4px 14px; font-weight: 600; background: var(--card);
+  color: var(--txt); border: 1px solid var(--line-strong, var(--line)); transition: all .12s; }
+.pp-fchip:hover { border-color: var(--acc); color: var(--acc); }
 .pp-fchip.on { box-shadow: 0 1px 4px rgba(192, 57, 43, .3); }
-.pp-list { background: #fff; }
-.proj-item { border-radius: 10px; transition: border-color .12s, background .12s; }
-.proj-item:hover { background: #fdf8f6; }
-.proj-item.on { background: #fdf3f1; box-shadow: inset 3px 0 0 var(--acc, #c0392b); }
+.pp-list { background: var(--card); }
+.proj-item { border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--txt);
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px; min-height: 48px;
+  transition: border-color .12s, background .12s; }
+.proj-item:hover { border-color: var(--acc); background: var(--acc-tint, transparent); }
+.proj-item.on { background: var(--acc-tint, var(--acc-soft)); box-shadow: inset 3px 0 0 var(--acc); }
 .pp-count { display: block; text-align: right; font-size: .85rem; }
 
 /* ---- 审核页：工具栏/统计/列表 ---- */
 #reg-settings, #entry-card, #reg-stats, #convert-report { border-radius: 12px; }
 .status-filter .sf-btn { border-radius: 999px; padding: 6px 16px; font-weight: 600; }
 #r-search { min-width: 200px; border-radius: 10px; padding: 8px 12px; border: 1px solid var(--line-strong, #d8d3c9); }
-#r-filter-st { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line-strong, #d8d3c9); background: #fff; }
+#r-filter-st { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line-strong, var(--line)); background: var(--card); color: var(--txt); }
 #reg-list table { border-collapse: separate; border-spacing: 0; width: 100%; }
-#reg-list th { position: sticky; top: 0; background: var(--card2, #f7f5ef); z-index: 1;
+#reg-list th { position: sticky; top: 0; background: var(--gray-soft); z-index: 1;
   font-size: .82rem; color: var(--ink-soft); text-align: left; }
 #reg-list td { padding: 10px 12px; border-bottom: 1px solid var(--line, #eee9df); vertical-align: top; }
-#reg-list tr:hover td { background: #fbf8f2; }
+#reg-list tr:hover td { background: var(--acc-tint, transparent); }
 #reg-list .tag { margin-right: 2px; }
-.cf-detail .card { background: var(--card2, #f7f5ef); border: 1px solid var(--line, #e3dfd8); }
+.cf-detail .card { background: var(--gray-soft); border: 1px solid var(--line, #e3dfd8); }
 
 /* ---- 设项页：批量生成面板/画像表单 ---- */
-.pj-batch { background: linear-gradient(135deg, #fdf8f2, #fbf3ec); border: 1px solid #ecd9c8; border-radius: 14px; }
+.pj-batch { background: var(--warn-soft, var(--gray-soft)); border: 1px solid var(--acc-line, var(--line)); border-radius: 14px; }
 .pj-batch summary { list-style: none; }
 .pj-batch summary::-webkit-details-marker { display: none; }
 .pj-batch summary::before { content: "⚡ "; }
-.pj-single { background: var(--card2, #f7f5ef); border: 1px solid var(--line, #e3dfd8); border-radius: 14px; }
+.pj-single { background: var(--gray-soft); border: 1px solid var(--line, #e3dfd8); border-radius: 14px; }
 .pj-single summary { list-style: none; cursor: pointer; }
 .pj-single summary::-webkit-details-marker { display: none; }
-#pj-groups, #pj-tpl { font-family: ui-monospace, Menlo, monospace; font-size: .88rem; background: #fff; }
+#pj-groups, #pj-tpl { font-family: ui-monospace, Menlo, monospace; font-size: .88rem; background: var(--card); color: var(--txt); }
 .pform-seg button { padding: 10px 0; font-size: .95rem; transition: all .12s; }
 #proj-list table { border-collapse: separate; border-spacing: 0; width: 100%; }
 #proj-list td { padding: 10px 12px; border-bottom: 1px solid var(--line, #eee9df); vertical-align: top; }
 #proj-list th { text-align: left; font-size: .82rem; color: var(--ink-soft); }
-#proj-list tr:hover td { background: #fbf8f2; }
+#proj-list tr:hover td { background: var(--acc-tint, transparent); }
 
 /* ---- 按钮：主/次层级 ---- */
 #reg-submit { border-radius: 12px; padding: 13px 26px; font-size: 1.05rem; box-shadow: 0 2px 8px rgba(192,57,43,.25); }
@@ -1605,3 +1607,17 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
   #reg-submit { width: 100%; }
   #reg-settings .reg-grid, #entry-card .reg-grid { grid-template-columns: 1fr; }
 }
+
+/* R156 勾选 UI：自绘 ✓ 指示 + 到达限报禁选 */
+.proj-item input[type="checkbox"] { display: none; }   /* 行整体即触靶，自绘指示圈 */
+.pp-check { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%;
+  border: 2px solid var(--line-strong, var(--line)); display: inline-flex;
+  align-items: center; justify-content: center; font-weight: 900; font-size: 15px;
+  color: transparent; transition: all .12s; }
+.proj-item.on .pp-check { background: var(--acc); border-color: var(--acc); color: #fff; }
+.proj-item.on { border-color: var(--acc); background: var(--acc-tint, transparent); }
+.proj-item.full { opacity: .5; cursor: not-allowed; }
+.proj-item.full:hover { border-color: var(--line); background: var(--card); }
+.pp-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; }
+.pp-main { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.pp-count.pp-limit { color: var(--warn); font-weight: 700; }

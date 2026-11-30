@@ -4996,7 +4996,9 @@ def _reg_settings(comp):
     return {"open": bool(comp.get("reg_open")),
             "modes": [m for m in (comp.get("reg_modes") or "individual").split(",") if m in ("individual", "unit")],
             "note": comp.get("reg_note") or "",
-            "unit_code": bool(comp.get("reg_unit_code"))}
+            "unit_code": bool(comp.get("reg_unit_code")),
+            "max_projects": int(comp.get("reg_max_projects") or 0),        # R156 每人限报项目数（0=不限）
+            "max_unit_entries": int(comp.get("reg_max_unit_entries") or 0)}  # R156 每单位限报条目数（0=不限）
 
 
 _DANCE_CATS = ("拉丁", "摩登", "交谊舞")
@@ -5229,6 +5231,28 @@ async def api_register_submit(competition_id: int, request: Request = None):
     if mode == "unit" and (not unit or not contact_name or not contact_phone):
         raise HTTPException(status_code=400, detail="单位报名需填写单位名称、联系人与联系电话")
     batch_id = secrets.token_hex(8)
+
+    # R156 限报：每人限报项目数 / 每单位限报条目数（0=不限）
+    st_limits = _reg_settings(comp)
+    max_p = st_limits["max_projects"]
+    max_u = st_limits["max_unit_entries"]
+    if max_p:
+        for m in members:
+            projs_n = len([x for x in (m.get("projects") or []) if str(x).strip()])
+            if projs_n > max_p:
+                raise HTTPException(status_code=400, detail="每人限报 %d 个项目：%s 已选 %d 个"
+                                    % (max_p, str(m.get("name") or "该成员"), projs_n))
+    if mode == "unit" and max_u:
+        existing_n = 0
+        try:
+            existing_n = conn.execute(
+                "SELECT COUNT(*) c FROM registrations WHERE competition_id=? AND unit=? AND status!='rejected'",
+                (competition_id, unit)).fetchone()[0]
+        except Exception:
+            existing_n = 0
+        if existing_n + len(members) > max_u:
+            raise HTTPException(status_code=400, detail="每单位限报 %d 条：%s 已有 %d 条，本次提交 %d 条将超出"
+                                % (max_u, unit or "该单位", existing_n, len(members)))
     submit_code = "BM" + secrets.token_hex(3).upper()
     ins, new_ins, problems, seen = 0, 0, [], set()
     merged_codes = []   # R148：合并进已有报名时，沿用旧提交码——否则响应码查无记录（幽灵码）
@@ -5825,14 +5849,21 @@ async def api_registrations_settings(competition_id: int, request: Request = Non
     body = await request.json()
     modes = [m for m in (body.get("reg_modes") or []) if m in ("individual", "unit")]
     conn = db.get_db()
+    max_projects = body.get("max_projects")
+    max_unit_entries = body.get("max_unit_entries")
     conn.execute(
-        "UPDATE competitions SET reg_open=?, reg_modes=?, reg_note=?, reg_unit_code=? WHERE id=?",
+        "UPDATE competitions SET reg_open=?, reg_modes=?, reg_note=?, reg_unit_code=?, "
+        "reg_max_projects=?, reg_max_unit_entries=? WHERE id=?",
         (1 if body.get("reg_open") else 0, ",".join(modes) or "individual",
          str(body.get("reg_note") or "")[:500], str(body.get("reg_unit_code") or "").strip(),
+         max(0, int(max_projects)) if str(max_projects or "").isdigit() else 0,
+         max(0, int(max_unit_entries)) if str(max_unit_entries or "").isdigit() else 0,
          competition_id))
     conn.commit()
     _audit(_actor_name(s), "reg_settings", "comp:{0}".format(competition_id),
-           "开放={0} 模式={1}".format(bool(body.get("reg_open")), ",".join(modes)), _client_ip(request))
+           "开放={0} 模式={1} 每人限报={2} 单位限报={3}".format(
+               bool(body.get("reg_open")), ",".join(modes),
+               max_projects or 0, max_unit_entries or 0), _client_ip(request))
     return {"ok": True}
 
 

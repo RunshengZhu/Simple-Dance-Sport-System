@@ -202,6 +202,10 @@ def init_db():
         conn.execute("ALTER TABLE competitions ADD COLUMN reg_note TEXT DEFAULT ''")         # R137：报名须知（公示）
     if "reg_unit_code" not in comp_cols:
         conn.execute("ALTER TABLE competitions ADD COLUMN reg_unit_code TEXT DEFAULT ''")    # R137：单位报名口令（可空=不校验）
+    if "reg_max_projects" not in comp_cols:
+        conn.execute("ALTER TABLE competitions ADD COLUMN reg_max_projects INTEGER DEFAULT 0")  # R156：每人限报项目数（0=不限）
+    if "reg_max_unit_entries" not in comp_cols:
+        conn.execute("ALTER TABLE competitions ADD COLUMN reg_max_unit_entries INTEGER DEFAULT 0")  # R156：每单位限报条目数（0=不限）
     ev_cols0 = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
     if "cert_printed_at" not in ev_cols0:
         conn.execute("ALTER TABLE events ADD COLUMN cert_printed_at TEXT DEFAULT ''")   # R139：证书打印时间（空=未打印）

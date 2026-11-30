@@ -61,6 +61,7 @@
 {% endblock %}
 {% block scripts %}
 var CID = {{ comp.id }}, MODES = {{ reg.modes | tojson }}, NEED_UNIT_CODE = {{ 'true' if reg.unit_code else 'false' }};
+var MAXP = {{ reg.max_projects or 0 }};   /* R156 每人限报项目数（0=不限） */
 var PROJECTS = {{ projects | tojson }};
 var MODE = MODES[0] || 'individual';
 
@@ -86,7 +87,7 @@ function projPicker(selected, onChange) {
   var search = el('input', 'pp-search');
   search.placeholder = '🔍 搜项目名称 / 舞种 / 类别 / 说明…';
   var bar = el('div', 'pp-filters');
-  var count = el('span', 'muted pp-count');
+  var count = el('div', 'pp-count');
   var list = el('div', 'pp-list');
   var catSel = 'all', katSel = 'all';
   var catSet = [], katSet = [];
@@ -102,7 +103,6 @@ function projPicker(selected, onChange) {
       b.type = 'button';
       b.onclick = function () {
         set(get() === it ? 'all' : it);
-        bar.querySelectorAll('.pp-fchip').forEach(function (x) { x.classList.remove('on'); });
         paintFilters();
         paint();
       };
@@ -119,10 +119,11 @@ function projPicker(selected, onChange) {
               function (v) { katSel = (v === '全部') ? 'all' : v; });
     }
   }
+  function atLimit() { return MAXP > 0 && selected.length >= MAXP; }
   function paint() {
     var q = search.value.trim().toLowerCase();
     list.innerHTML = '';
-    var n = 0;
+    var n = 0, full = atLimit();
     PROJECTS.forEach(function (p) {
       var hay = (p.name + ' ' + (p.dances || []).join(' ') + ' ' + (p.category || '') + ' ' + (p.note || '')).toLowerCase();
       if (q && hay.indexOf(q) < 0) return;
@@ -130,29 +131,43 @@ function projPicker(selected, onChange) {
       if (katSel !== 'all' && p.category !== katSel) return;
       n += 1;
       var on = selected.indexOf(p.code) > -1;
-      var row = el('label', 'proj-item' + (on ? ' on' : '') + (p.is_group ? ' group' : ''));
-      row.dataset.code = p.code;
       var formTag = p.pform
         ? '<span class="tag ' + (p.pform === 'group' ? 'acc' : '') + '">' + esc(p.pform_label || p.pform) + '</span>'
         : '<span class="tag warn">形式未设</span>';
-      row.innerHTML = '<input type="checkbox"' + (on ? ' checked' : '') + '>' +
-        '<span class="pp-main"><b>' + esc(p.name) + '</b>' +
-        formTag +
+      var row = el('div', 'proj-item' + (on ? ' on' : '') + ((!on && full) ? ' full' : '') + (p.is_group ? ' group' : ''));
+      row.dataset.code = p.code;
+      row.setAttribute('role', 'checkbox');
+      row.setAttribute('aria-checked', on ? 'true' : 'false');
+      row.setAttribute('tabindex', '0');
+      row.innerHTML =
+        '<span class="pp-check" aria-hidden="true">' + (on ? '✓' : '') + '</span>' +
+        '<span class="pp-main"><span class="pp-name"><b>' + esc(p.name) + '</b>' + formTag +
         (p.category ? '<span class="tag">' + esc(p.category) + '</span>' : '') +
+        (p.is_group ? '<span class="tag acc">集体</span>' : '') + '</span>' +
         '<span class="muted pp-dances">' +
         ((p.dances && p.dances.length) ? '舞种：' + esc(p.dances.join('、')) : '') +
         (p.note ? (p.dances && p.dances.length ? ' · ' : '') + esc(p.note) : '') +
         ((p.dances && p.dances.length) || p.note ? '' : '（舞种未标注）') + '</span></span>';
-      row.onclick = function (e) {
-        e.preventDefault();
+      function toggle() {
+        if (!on && full) {
+          count.textContent = '已达每人限报 ' + MAXP + ' 项——如需调整请先取消已选项目';
+          count.classList.add('pp-limit');
+          setTimeout(function () { paint(); }, 1600);
+          return;
+        }
         var i = selected.indexOf(p.code);
         if (i > -1) selected.splice(i, 1); else selected.push(p.code);
         paint();
-      };
+        if (onChange) onChange(selected);
+      }
+      row.onclick = toggle;
+      row.onkeydown = function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(); } };
       list.appendChild(row);
     });
     if (!n) list.innerHTML = '<div class="muted pp-empty">没有匹配的项目——调整搜索词或筛选条件。</div>';
-    count.textContent = '已选 ' + selected.length + ' · 符合条件 ' + n + ' / 共 ' + PROJECTS.length;
+    count.className = 'pp-count';
+    count.textContent = '已选 ' + selected.length +
+      (MAXP > 0 ? ' / 限报 ' + MAXP : '') + ' · 符合条件 ' + n + ' / 共 ' + PROJECTS.length;
   }
   search.oninput = paint;
   paintFilters();
