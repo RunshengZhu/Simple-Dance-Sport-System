@@ -9,7 +9,7 @@
 <h1>名单 <span class="muted">{{ entries | length }} 条报项 · {{ judges | length }} 名裁判</span></h1>
 <div class="card" id="import-card">
   <b>导入选手（报名总表 CSV / Excel）</b>
-  <p class="muted" style="margin:4px 0 8px">列：背番号、姓名、学校/单位、项目编号（可多行同号=报多项）、选手身份、搭档姓名、搭档单位、搭档身份。
+  <p class="muted" style="margin:4px 0 8px">列：背番号（列名填「背番号」或「背号」均可；界面显示为「背号」）、姓名、学校/单位、项目编号（可多行同号=报多项）、选手身份、搭档姓名、搭档单位、搭档身份。
      <a href="/api/events/{{ comp.id }}/import-template/competitors" download>下载模板</a></p>
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
     <input type="file" id="f-competitors" accept=".csv,.xlsx">

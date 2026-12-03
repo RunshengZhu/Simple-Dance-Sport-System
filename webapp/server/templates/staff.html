@@ -194,9 +194,20 @@ document.querySelectorAll('[data-open]').forEach(function (b) {
     first.classList.add('flash');
     setTimeout(function () { first.classList.remove('flash'); }, 1700);
   }
-  /* R149 默认筛选：有待办（评分中/未检录完）时直接给「待检录」视图，43 张卡不再一屏铺开 */
+  /* R149 默认筛选：有待办（评分中/未检录完）时直接给「待检录」视图，43 张卡不再一屏铺开。
+     R158 主持人动线：主持的核心工作是播报——存在未播报的已完成场次时默认给「已完成」视图，
+     并给待播报卡描边提示（检录长/检录员不受影响）。 */
+  var ROLE = '{{ role }}';
   var hasTodo = !!document.querySelector('.st-event[data-status="scoring"], .st-event[data-need="1"]');
-  setMode(hasTodo ? 'need' : 'all');
+  var defMode = hasTodo ? 'need' : 'all';
+  if (ROLE === 'host') {
+    var annDue = document.querySelectorAll('.done-card .tag.gray');
+    if (annDue.length) {
+      defMode = 'done';
+      annDue.forEach(function (t) { var c0 = t.closest('.done-card'); if (c0) c0.classList.add('ann-due'); });
+    }
+  }
+  setMode(defMode);
   apply();
   paintNow();
   window.__staffApply = apply;

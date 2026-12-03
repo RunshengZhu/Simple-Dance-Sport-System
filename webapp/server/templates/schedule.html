@@ -464,6 +464,7 @@ document.querySelectorAll('.sf-btn').forEach(function (btn) {
 
 /* ---- 比赛顺序（连场/大类/集体/表演型多维编排，R147） ---- */
 var roItems = [];
+var roRest = [];   /* R158：尚未编排的场次（只读展示，不进保存列表） */
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
   return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
 var CAT_COLORS = {"拉丁": ["#fff3e0", "#e65100"], "摩登": ["#e3f2fd", "#1565c0"],
@@ -482,7 +483,7 @@ function overlapOf(i) {
 }
 function renderRo(msg) {
   var box = document.getElementById('ro-list');
-  if (!roItems.length) { box.innerHTML = '<li class="muted">暂无待赛场次或尚未生成顺序。</li>'; return; }
+  if (!roItems.length && !roRest.length) { box.innerHTML = '<li class="muted">暂无待赛场次或尚未生成顺序。</li>'; return; }
   var D = roDims();
   var html = '', dividerShown = false;
   roItems.forEach(function (it, i) {
@@ -501,7 +502,7 @@ function renderRo(msg) {
     else if (D.group && it.is_group && !(D.cat && it.category === '集体')) gtag = ' <span class="tag acc">集体</span>';
     html += '<li class="ro-item' + (D.ov && ov > 0 ? ' ro-conflict' : '') + (D.group && it.is_showcase ? ' ro-showcase' : '') + '">' +
       '<span class="ro-pos">' + (i + 1) + '</span> <b>' + it.code + '</b> ' + esc(it.name) +
-      ' <span class="muted">(' + esc(it.project) + ' · 第' + it.round + '轮 · ' + it.roster.length + '人)</span>' +
+      ' <span class="muted">(' + esc(it.project) + ' · 第' + it.round + '轮 · ' + (it.roster.length ? it.roster.length + '人' : '待定') + ')</span>' +
       chip + gtag +
       (D.ov && i > 0 ? ' <span class="tag ' + (ov > 0 ? 'warn' : 'ok') + '">连场 ' + ov + ' 人</span>' : '') +
       '<span class="ro-btns">' +
@@ -509,6 +510,15 @@ function renderRo(msg) {
       '<button class="btn secondary" data-down="' + i + '" ' + (i === roItems.length - 1 ? 'disabled' : '') + '>↓</button>' +
       '</span></li>';
   });
+  /* R158：尚未编排的场次也列出（灰显只读，不进 roItems、不随保存）——此前只显示已保存的
+     N 场，管理员不知道还有场次没排。用「自动排序建议」会重新覆盖全部待赛场次。 */
+  if (roRest.length) {
+    html += '<li class="ro-divider">—— 以下 ' + roRest.length + ' 场尚未编排顺序 ——</li>';
+    roRest.forEach(function (it) {
+      html += '<li class="ro-item ro-rest"><span class="ro-pos">—</span> <b>' + it.code + '</b> ' + esc(it.name) +
+        ' <span class="muted">(' + esc(it.project) + ' · 第' + it.round + '轮 · ' + (it.roster.length ? it.roster.length + '人' : '待定') + ')</span></li>';
+    });
+  }
   box.innerHTML = html;
   document.querySelectorAll('[data-up]').forEach(function (b) {
     b.addEventListener('click', function () { var i = parseInt(b.dataset.up, 10); var t = roItems[i - 1]; roItems[i - 1] = roItems[i]; roItems[i] = t; renderRo(); });
@@ -536,6 +546,7 @@ document.getElementById('ro-suggest').addEventListener('click', function () {
   msg.textContent = '计算中…';
   api('GET', '/api/events/' + window.CID + '/run-order/proposal').then(function (d) {
     roItems = d.order.map(roMap);
+    roRest = [];   /* 建议覆盖全部待赛场次 */
     var totalOv = (d.overlaps || []).reduce(function (a, b) { return a + b; }, 0);
     renderRo('已生成建议（相邻连场合计 ' + totalOv + ' 人次）——可微调后保存');
   }).catch(function (e) { msg.textContent = e.message; });
@@ -555,11 +566,13 @@ document.getElementById('ro-clear').addEventListener('click', function () {
 api('GET', '/api/events/' + window.CID + '/run-order').then(function (d) {
   var all = d.order || [];
   var saved = all.filter(function (e) { return e.run_seq; }).sort(function (a, b) { return a.run_seq - b.run_seq; });
+  roRest = all.filter(function (e) { return !e.run_seq; }).map(roMap);
   if (saved.length) {
     roItems = saved.map(roMap);
-    renderRo('已加载保存的顺序（' + saved.length + ' 场）');
+    renderRo('已加载保存的顺序（' + saved.length + ' 场）' + (roRest.length ? '——另有 ' + roRest.length + ' 场尚未编排' : ''));
   } else if (all.length) {
     roItems = all.map(roMap);
+    roRest = [];
     renderRo('尚未保存出场顺序——以下为默认顺序（' + all.length + ' 场待赛），可调整后点「保存顺序」');
   } else renderRo('暂无待赛场次——先在「项目管理」生成赛程');
 }).catch(function () { renderRo(); });

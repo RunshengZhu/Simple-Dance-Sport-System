@@ -2929,7 +2929,8 @@ def _import_rows_impl(conn, competition_id, kind, header, data_rows):
     count, problems = 0, []
 
     if kind == "competitors":
-        i_num, i_name = _col(h, "背番号", "number"), _col(h, "姓名", "选手姓名", "name")
+        # R158：界面统一「背号」后，自填 CSV 也接受「背号」列名（模板仍是「背番号」）
+        i_num, i_name = _col(h, "背番号", "背号", "number"), _col(h, "姓名", "选手姓名", "name")
         i_unit, i_proj = _col(h, "学校/单位", "单位", "选手单位", "unit"), _col(h, "项目编号", "project")
         i_pname = _col(h, "项目名称", "project_name")
         i_partner = _col(h, "搭档姓名", "搭档", "partner")
@@ -3125,7 +3126,8 @@ def _maybe_auto_schedule(conn, competition_id):
 
 
 def _auto_schedule(conn, competition_id, replace=False):
-    """R81 按报项自动生成默认赛程：每项目 ≤8 人单场决赛（顺位法）；>8 人预赛（Mark制、晋级 8）+ 决赛（顺位法）。
+    """R81 按报项自动生成默认赛程：单人/双人项目 ≤8 人单场决赛（顺位法）；>8 人预赛（Mark制、晋级 8）+ 决赛（顺位法）。
+    R158：集体项目（pform=group，团体舞/队列舞）无顺位概念——全程用「评分制」（预赛打分取前 N 晋级）。
     场次名取报项里的项目名称（projects 表），舞种默认华尔兹（管理员可在赛程编排调整）。
     replace=True 重建：仅当全部场次待赛（未开场/未发布）时允许。"""
     evs = db.rows(conn.execute("SELECT id, status FROM events WHERE competition_id=?", (competition_id,)))
@@ -3139,7 +3141,7 @@ def _auto_schedule(conn, competition_id, replace=False):
             conn.execute("DELETE FROM event_competitors WHERE event_id=?", (e["id"],))
         conn.execute("DELETE FROM events WHERE competition_id=?", (competition_id,))
     projs = db.rows(conn.execute(
-        "SELECT DISTINCT c.project_code AS code, p.name AS name FROM competitors c "
+        "SELECT DISTINCT c.project_code AS code, p.name AS name, p.pform AS pform FROM competitors c "
         "LEFT JOIN projects p ON p.competition_id=c.competition_id AND p.code=c.project_code "
         "WHERE c.competition_id=? ORDER BY c.project_code", (competition_id,)))
     known = {r["number"] for r in db.rows(conn.execute(
@@ -3153,8 +3155,14 @@ def _auto_schedule(conn, competition_id, replace=False):
             "SELECT number FROM competitors WHERE competition_id=? AND project_code=?",
             (competition_id, code)))}, key=lambda x: (len(x), x))
         pname = _clean_round_words((p["name"] or "").strip()) or code
-        plan = ([("R1", "预赛", "Mark制", 8, nums), ("R2", "决赛", "顺位法", 0, [])]
-                if len(nums) > 8 else [("R1", "决赛", "顺位法", 0, nums)])
+        # R158：参赛形式决定默认计分制——集体项目没有「名次顺位」语义，统一评分制
+        group_styp = "评分制" if (p["pform"] or "") == "group" else None
+        if group_styp:
+            plan = ([("R1", "预赛", group_styp, 8, nums), ("R2", "决赛", group_styp, 0, [])]
+                    if len(nums) > 8 else [("R1", "决赛", group_styp, 0, nums)])
+        else:
+            plan = ([("R1", "预赛", "Mark制", 8, nums), ("R2", "决赛", "顺位法", 0, [])]
+                    if len(nums) > 8 else [("R1", "决赛", "顺位法", 0, nums)])
         for suffix, rnd_name, styp, adv, roster in plan:
             cur = conn.execute(
                 "INSERT INTO events(competition_id, code, name, project_code, round, scoring_type, advancement_count, team_mode) "
@@ -4550,7 +4558,7 @@ def _team_entries(competition_id, published_only):
             if mode == "freshman_half":
                 # 老带新：均分只在新生成员间进行（各 0.5），老生权重 0；身份未填按新生处理
                 parts = []
-                if not ("老" in r1):
+                if not ("老" in r1) and u1:
                     parts.append((u1, 0.5))
                 if u2 and not ("老" in r2):
                     parts.append((u2 if u2 else u1, 0.5))
@@ -4563,7 +4571,14 @@ def _team_entries(competition_id, published_only):
                 for u, sh in agg.items():
                     entries.append({"project": pr, "number": num, "unit": u, "rank": r["rank"], "share": sh})
             else:
+                # R158：双方均无单位——名次无法归属任何单位，不计入团体总分
+                # （此前会生成 unit="" 的空名单行，出现在总分榜上无法解释）
+                if not u1 and not u2:
+                    continue
                 # 标准（含跨学院平分）：组合总分均分给成员——同学院聚合=全额，跨学院各 0.5
+                # 主报单位缺失时归搭档单位（口径：双人总有一个可归属单位）
+                if not u1:
+                    u1 = u2
                 agg = {u1: 1.0}
                 if u2 and u2 != u1:
                     agg = {u1: 0.5, u2: 0.5}
@@ -5298,6 +5313,13 @@ async def api_register_submit(competition_id: int, request: Request = None):
         if has_double and not str(m.get("partner") or "").strip():
             warnings.append("%s 报名了双人项目但未填舞伴姓名——双人项目以男伴背号编入，请补填舞伴" %
                             (str(m.get("name") or "该选手")))
+    # R158 团体分归属提醒：个人报名未填单位 → 该选手名次无法计入团体总分榜（当场知情，管理员可补录）
+    if mode == "individual":
+        no_unit = [str(m.get("name") or "").strip() or "（未填姓名）" for m in members
+                   if not str(m.get("unit") or "").strip()]
+        if no_unit:
+            warnings.append("未填单位：%s——其名次将无法计入团体总分榜；如需计分请填写单位" %
+                            "、".join(no_unit))
     touched = [r["id"] for r in db.rows(conn.execute(
         "SELECT id FROM registrations WHERE competition_id=? AND submit_code=?",
         (competition_id, final_code)))] + merged_ids

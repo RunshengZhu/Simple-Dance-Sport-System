@@ -1767,3 +1767,32 @@ details.ps-tools[open] > summary { margin-bottom: 8px; }
 
 /* —— 裁判页：深色下不可用导航按钮（off）改用 muted 字色，不再几乎隐形 —— */
 html[data-theme="dark"] .judge-sheet .sn-btn.off { color: var(--muted); opacity: .8; }
+
+/* ================= R158 遗留项收尾 ================= */
+
+/* —— 裁判顺位法（桌面 ≥641）：槽位从右缘竖列改为背号下方横向网格，
+      拖拽距离大幅缩短（原 190px 竖列在最右，与首列背号相距半屏）。≤640 维持现状 —— */
+@media (min-width: 641px) {
+  .judge-sheet .skate-wrap { flex-wrap: wrap; }
+  .judge-sheet .rank-slots { flex: 1 1 100%; position: static; display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+}
+
+/* —— 检录/主持台：主持人待播报卡描边（配合默认「已完成」视图） —— */
+.done-card.ann-due { box-shadow: inset 3px 0 0 var(--gold, #d99a2b); }
+
+/* —— 赛程编排：未编排场次灰显只读行 —— */
+.ro-item.ro-rest { opacity: .6; background: transparent; border-style: dashed; }
+.ro-item.ro-rest .ro-pos { background: var(--mute-border, #c9c2b6); }
+
+/* —— 用户页「角色说明」表手机卡片化：角色+登录方式一行、职责整行 —— */
+@media (max-width: 640px) {
+  .roles-table, .roles-table tbody { display: block; }
+  .roles-table thead, .roles-table tr:first-child { display: none !important; }
+  .roles-table tr { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px;
+    padding: 10px 2px; border-bottom: 1px solid var(--line); }
+  .roles-table td { display: block; border: none; padding: 0; }
+  .roles-table td:nth-child(1) { grid-column: 1; grid-row: 1; font-weight: 700; }
+  .roles-table td:nth-child(2) { grid-column: 2; grid-row: 1; color: var(--muted); font-size: .85rem; }
+  .roles-table td:nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
+}

@@ -29,11 +29,12 @@
   {% endif %}
   {% if nav.prep_step %}
   <div class="prep-step-banner">
-    <span class="prep-step-tag">筹备第 {{ nav.prep_step.idx }} / {{ nav.prep_step.total }} 步</span>
+    {# R158：「第 N 步」暗示进度，比赛中打开筹备页会造成「回到第 1 步」的误读——改为页序口径 #}
+    <span class="prep-step-tag">筹备工作台 · 第 {{ nav.prep_step.idx }}/{{ nav.prep_step.total }} 页</span>
     <span class="prep-step-label">{{ nav.prep_step.label }}</span>
     <span class="prep-step-links">
-      {% if nav.prep_step.prev %}<a href="{{ nav.prep_step.prev.path }}">← 上一步：{{ nav.prep_step.prev.label }}</a>{% endif %}
-      {% if nav.prep_step.next %}<a href="{{ nav.prep_step.next.path }}">下一步：{{ nav.prep_step.next.label }} →</a>{% endif %}
+      {% if nav.prep_step.prev %}<a href="{{ nav.prep_step.prev.path }}">← 上一页：{{ nav.prep_step.prev.label }}</a>{% endif %}
+      {% if nav.prep_step.next %}<a href="{{ nav.prep_step.next.path }}">下一页：{{ nav.prep_step.next.label }} →</a>{% endif %}
     </span>
   </div>
   {% endif %}
