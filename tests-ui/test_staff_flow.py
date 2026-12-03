@@ -97,7 +97,7 @@ def test_host_open_and_done_card(page, client, comp):
     page.wait_for_timeout(300)
     headers = page.eval_on_selector_all(
         '.done-card[data-ceid="%d"] th' % r1a, "els => els.map(e => e.textContent)")
-    assert headers == ["背番号", "选手 / 队伍", "Mark数", "晋级"], \
+    assert headers == ["背号", "选手 / 队伍", "Mark数", "晋级"], \
         "Mark 制预赛成绩表应显 Mark数+晋级（不显名次）: %s" % headers
 
     # 标记已播报（就地翻转）

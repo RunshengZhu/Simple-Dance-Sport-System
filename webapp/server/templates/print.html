@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}公示打印台{% endblock %}
 {% block bodyclass %}{% endblock %}
-{% block nav %}<span>公示打印台 · {{ who }}</span><a href="#" onclick="api('POST','/api/logout').then(()=>location='{% if comp %}/competitions/{{ comp.id }}/login?role=printer{% else %}/competitions{% endif %}')">退出</a>{% endblock %}
+{% block nav %}<span>{{ who }}</span><a href="#" onclick="api('POST','/api/logout').then(()=>location='{% if comp %}/competitions/{{ comp.id }}/login?role=printer{% else %}/competitions{% endif %}')">退出</a>{% endblock %}
 {% block content %}
 <h1>公示打印台{% if comp %} · {{ comp.name }}{% endif %}</h1>
 <p class="muted">各场次成绩发布后，可在此打印：公示结果表（含非决赛晋级结果 / 决赛名次）与荣誉证书。总表节奏控制请找主持人/管理员。</p>
@@ -30,7 +30,8 @@
             {% else %}<span class="tag gray">待开始</span>{% endif %}</td>
         <td>{% if e.cert_needed and not e.cert_printed_at %}<span class="tag warn">🏅 未打印</span>
             {% elif e.cert_needed and e.cert_printed_at %}<span class="tag ok">🏅 已打印</span>
-            {% else %}<span class="muted">—</span>{% endif %}</td>
+            {# R157：无证书的占位「—」手机端隐藏——卡片化后不占一行 #}
+            {% else %}<span class="muted hm">—</span>{% endif %}</td>
         <td>{% if e.status == 'published' %}
           <a class="btn small secondary" href="/events/{{ comp.id }}/print/view/{{ e.id }}" target="_blank">🖨 结果表</a>
           {% if e.cert_needed %}<a class="btn small secondary" href="/events/{{ comp.id }}/certs/{{ e.id }}" target="_blank">🏅 证书</a>{% endif %}

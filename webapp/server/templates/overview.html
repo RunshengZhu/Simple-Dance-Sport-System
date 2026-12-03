@@ -13,6 +13,8 @@
   <b>筹备尚未完成</b>
   <p class="muted" style="margin:6px 0 0">按上方步骤 ①–⑥ 逐项准备：赛事信息 → 设项与报名 → 参赛名单 → 赛程编排 → 工作人员与裁判 → 荣誉证书设计。
     <a href="/events/{{ comp.id }}/registrations">去 ② 设项与报名 →</a></p>
+  <button class="btn small secondary" id="setup-done-btn" type="button"
+          title="全部就绪后点此，页面不再显示本提醒">标记筹备完成（不再提醒）</button>
 </div>
 {% endif %}
 
@@ -100,5 +102,14 @@ document.getElementById('unit-export').addEventListener('click', function () {
   var u = document.getElementById('unit-input').value.trim();
   if (!u) { toast('请输入单位名称', 'err'); return; }
   window.open('/api/public/events/' + window.CID + '/exports/schedule?format=html&unit=' + encodeURIComponent(u), '_blank');
+});
+/* R157 旧筹备向导下线后的「完成筹备」入口（原 setup 页职责） */
+document.getElementById('setup-done-btn')?.addEventListener('click', async function () {
+  if (!confirm('确认筹备已完成？本提醒将不再显示。')) return;
+  try {
+    await api('POST', '/events/' + window.CID + '/setup/complete', {});
+    toast('已标记筹备完成', 'ok');
+    setTimeout(softReload, 500);
+  } catch (e) { toast(e.message, 'err'); }
 });
 {% endblock %}

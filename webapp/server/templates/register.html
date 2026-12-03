@@ -25,8 +25,8 @@
   <div><label>联系电话 *</label><input id="f-phone" inputmode="tel" placeholder="手机号"></div>
 </div>
 
+<p class="muted" style="margin:10px 0 4px">每位成员在「报名项目」里点选（可多选）；项目多时用搜索或舞种/类别标签过滤。</p>
 <div id="members"></div>
-<p class="muted">选择项目：在下方列表中点选（可多选）；项目多时用搜索或舞种/类别标签过滤。</p>
 <button class="btn secondary" id="add-member" style="display:none">＋ 添加一名成员</button>
 <div id="unit-import" style="display:none;margin:8px 0;border:1px dashed var(--line,#ddd);border-radius:8px;padding:8px 10px">
   <b>批量导入队员</b>
@@ -60,6 +60,7 @@
 {% endif %}
 {% endblock %}
 {% block scripts %}
+{% if not closed %}
 var CID = {{ comp.id }}, MODES = {{ reg.modes | tojson }}, NEED_UNIT_CODE = {{ 'true' if reg.unit_code else 'false' }};
 var MAXP = {{ reg.max_projects or 0 }};   /* R156 每人限报项目数（0=不限） */
 var PROJECTS = {{ projects | tojson }};
@@ -131,9 +132,10 @@ function projPicker(selected, onChange) {
       if (katSel !== 'all' && p.category !== katSel) return;
       n += 1;
       var on = selected.indexOf(p.code) > -1;
+      /* R157：形式未设是管理端数据提示，不再展示给报名者 */
       var formTag = p.pform
         ? '<span class="tag ' + (p.pform === 'group' ? 'acc' : '') + '">' + esc(p.pform_label || p.pform) + '</span>'
-        : '<span class="tag warn">形式未设</span>';
+        : '';
       var row = el('div', 'proj-item' + (on ? ' on' : '') + ((!on && full) ? ' full' : '') + (p.is_group ? ' group' : ''));
       row.dataset.code = p.code;
       row.setAttribute('role', 'checkbox');
@@ -396,4 +398,5 @@ document.getElementById('q-btn').onclick = function () {
   var c = document.getElementById('q-code').value.trim();
   if (c) queryStatus(c);
 };
+{% endif %}
 {% endblock %}

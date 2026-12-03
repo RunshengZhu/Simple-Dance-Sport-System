@@ -2,6 +2,7 @@
 {% from "_comp_bar.html" import bar with context %}
 {% set autorefresh = false %}
 {% block cid %}{{ comp.id }}{% endblock %}
+{% block bodyclass %}body-wide{% endblock %}
 {% block title %}赛程执行总表 · {{ comp.name }}{% endblock %}
 {% block nav %}{% endblock %}
 {% block content %}
@@ -9,7 +10,7 @@
 <h1>赛程执行总表 <span class="muted">{{ comp.name }}</span></h1>
 <div class="card" id="board-summary">
   <span id="agg" class="muted">加载中…</span>
-  <span style="float:right">
+  <span class="rb-tools">
     <select id="rb-filter-st" class="rb-filter">
       <option value="all">全部状态</option>
       <option value="pending">待赛</option>

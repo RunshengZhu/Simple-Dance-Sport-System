@@ -33,12 +33,12 @@
     {% if p.single %}<span class="tag gray">单人</span>{% endif %}</h2>
   <div class="tbl-scroll"><table>
     {% if p.single %}
-    <tr><th>背番号</th><th>姓名</th><th class="hm">单位</th></tr>
+    <tr><th>背号</th><th>姓名</th><th class="hm">单位</th></tr>
     {% for x in p.people %}
     <tr><td><b>{{ x.number }}</b></td><td>{{ x.name }}</td><td class="hm">{{ x.unit or "—" }}</td></tr>
     {% endfor %}
     {% else %}
-    <tr><th>背番号</th><th>选手</th><th class="hm">单位</th><th class="hm">身份</th><th class="hm">搭档</th><th class="hm">搭档单位</th><th class="hm">搭档身份</th></tr>
+    <tr><th>背号</th><th>选手</th><th class="hm">单位</th><th class="hm">身份</th><th class="hm">搭档</th><th class="hm">搭档单位</th><th class="hm">搭档身份</th></tr>
     {% for x in p.people %}
     <tr><td><b>{{ x.number }}</b></td><td>{{ x.name }}</td><td class="hm">{{ x.unit or "—" }}</td><td class="hm">{{ x.role or "—" }}</td><td class="hm">{{ x.partner or "—" }}</td><td class="hm">{{ x.partner_unit or "—" }}</td><td class="hm">{{ x.partner_role or "—" }}</td></tr>
     {% endfor %}
@@ -56,7 +56,7 @@
   <h2>{{ proj }} <span class="muted">{{ project_names.get(proj, proj) }}</span>
     <span class="tag gray">{{ rows | length }} 条</span></h2>
   <div class="tbl-scroll"><table>
-    <tr><th>背番号</th><th>选手姓名</th><th class="hm">单位</th><th class="hm">搭档</th><th class="hm">搭档单位</th></tr>
+    <tr><th>背号</th><th>选手姓名</th><th class="hm">单位</th><th class="hm">搭档</th><th class="hm">搭档单位</th></tr>
     {% for r in rows %}
     <tr>
       <td><b>{{ r.number }}</b></td><td>{{ r.name }}</td><td class="hm">{{ r.unit or "—" }}</td>

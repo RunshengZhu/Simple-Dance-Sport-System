@@ -1,7 +1,7 @@
 <div class="card lookup-hero" id="lookup-card">
   <b class="lk-title">成绩查询</b>
   <div class="lookup-row" style="margin-top:8px">
-    <input id="lookup-input" placeholder="输入背番号或姓名，如 101 / 张三">
+    <input id="lookup-input" placeholder="背号或姓名，如 101 / 张三">
     <button class="btn" id="lookup-go" type="button">查询</button>
   </div>
   <div id="lookup-result" class="muted">可查参赛场次、晋级情况与已发布成绩。</div>
@@ -11,7 +11,7 @@
 function doLookup(unit) {
   var val = document.getElementById('lookup-input').value.trim();
   var box = document.getElementById('lookup-result');
-  if (!val) { box.textContent = '请输入背番号或姓名'; return; }
+  if (!val) { box.textContent = '请输入背号或姓名'; return; }
   var isNum = /^\d+$/.test(val);
   var url = '/api/public/events/' + window.CID + '/lookup?' + (isNum ? 'num=' : 'name=') + encodeURIComponent(val);
   if (!isNum && unit) url += '&unit=' + encodeURIComponent(unit);

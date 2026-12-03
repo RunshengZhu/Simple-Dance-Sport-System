@@ -776,42 +776,10 @@ async def competition_home(request: Request, competition_id: int):
 
 @app.get("/events/{competition_id}/setup", response_class=HTMLResponse)
 async def setup_wizard_page(request: Request, competition_id: int):
-    """R56 筹备向导：赛事管理员建赛后的多步引导。筹备完成后访问自动跳赛程编排。"""
-    s = require_admin(request)
-    comp = _comp_or_404(competition_id)
-    ca = _compadmin(request)
-    if ca and ca["comp_id"] != competition_id:
-        raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
-    if comp["setup_done"]:
-        return RedirectResponse(f"/events/{competition_id}/schedule", status_code=302)
-    return templates.TemplateResponse(request, "setup.html", {"request": request, "comp": comp})
-
-
-@app.get("/api/events/{competition_id}/setup/status")
-async def api_setup_status(competition_id: int, request: Request = None):
-    """筹备向导状态：各步骤当前数量。"""
+    """R157 旧筹备向导（R56）下线：与「筹备工作台」两级导航并存造成两套入口，
+    统一 302 到赛事总览；「标记筹备完成」入口在总览页。"""
     require_admin(request)
-    comp = _comp_or_404(competition_id)
-    conn = db.get_db()
-    staff = db.rows(conn.execute(
-        "SELECT username, display_name, role FROM users WHERE role IN ('host','marshal','printer') ORDER BY role, username"))
-    evs = db.rows(conn.execute(
-        "SELECT status, published FROM events WHERE competition_id=?", (competition_id,)))
-    first_ev = db.rowdict(conn.execute(
-        "SELECT id, code FROM events WHERE competition_id=? AND status IN ('pending','scoring') "
-        "ORDER BY run_seq IS NULL, run_seq, code LIMIT 1", (competition_id,)))
-    return {
-        "competitors": conn.execute(
-            "SELECT COUNT(*) c FROM competitors WHERE competition_id=?", (competition_id,)).fetchone()["c"],
-        "judges": conn.execute(
-            "SELECT COUNT(*) c FROM judges WHERE competition_id=?", (competition_id,)).fetchone()["c"],
-        "events": len(evs),
-        "events_published": sum(1 for e in evs if e["published"]),
-        "staff": staff,
-        "setup_done": bool(comp["setup_done"]),
-        "auto_publish": bool(comp["auto_publish"]),
-        "first_event": first_ev,
-    }
+    return RedirectResponse(f"/events/{competition_id}/overview", status_code=302)
 
 
 @app.post("/events/{competition_id}/setup/complete")

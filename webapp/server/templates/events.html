@@ -62,7 +62,9 @@ document.getElementById('tbl').addEventListener('click', async function (ev) {
     await btnFlow(target, function () { return api('POST', '/api/events/' + id + '/activate'); }, '赛事已激活');
     refresh();
   } else if (target.classList.contains('del-btn')) {
-    if (confirm('确认删除该赛事及全部数据？')) {
+    /* R157：确认文案带上赛事名——「激活/删除」两个红按钮相邻时说清删的是哪个 */
+    var name = (target.closest('tr')?.querySelector('td:nth-child(2)')?.textContent || '').trim();
+    if (confirm('确认删除「' + name + '」（赛事 #' + id + '）？\n该赛事的报名、名单、评分与成绩将一并删除，不可恢复。')) {
       await btnFlow(target, function () { return api('DELETE', '/api/events/' + id); }, '赛事已删除');
       refresh();
     }

@@ -71,7 +71,7 @@
     <div style="text-align:right"><button type="button" class="btn small" id="guide-close">知道了</button></div>
   </div>
 </div>
-<p id="roster-note" class="muted">{% if is_score %}上场 {{ n }} 支队伍{% else %}上场 {{ n }} 名选手{% endif %} · 盲评原则：评分页仅显示背番号{% if checked|length < n %} · 未检录 {{ n - checked|length }} 人置灰不可评{% endif %}</p>
+<p id="roster-note" class="muted">{% if is_score %}上场 {{ n }} 支队伍{% else %}上场 {{ n }} 名选手{% endif %} · 盲评原则：评分页仅显示背号{% if checked|length < n %} · 未检录 {{ n - checked|length }} 人置灰不可评{% endif %}</p>
 {% if not roster %}<p class="err">上场名单为空或场次未开场。</p>{% endif %}
 
 {% if is_mark %}
@@ -195,7 +195,10 @@ if (SKATING) {
      drag（默认）：拖背号到槽位；两次点选替代——点未排名背号(选中)→点槽位=指定；点已排名背号/占用槽=取消。
      seq：顺序点选——按名次依次点背号，自动放入下一个空槽；点已排背号=取消。 */
   var slotsBox = document.getElementById('rank-slots');
-  var SKATE_MODE = localStorage.getItem('judge-skate-mode') || 'drag';
+  /* R157：触屏设备默认「顺序点选」——拖拽模式 6 个空槽占 450px，选手背号被挤到第二屏；
+     桌面/已记住的选择不受影响 */
+  var SKATE_MODE = localStorage.getItem('judge-skate-mode') ||
+    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 'seq' : 'drag');
   function rowsAll() { return Array.prototype.slice.call(document.querySelectorAll('.rank-row')); }
   function rowOf(num) { return document.querySelector('.rank-row[data-num="' + num + '"]'); }
   function getV(row) { return row.querySelector('input.val').value; }
@@ -262,6 +265,8 @@ if (SKATING) {
     document.querySelectorAll('#skate-mode-bar .mt-btn[data-sm]').forEach(function (b) {
       b.classList.toggle('active', b.dataset.sm === SKATE_MODE);
     });
+    /* R157：顺序点选模式隐藏槽位区——槽位在该模式无交互意义，却占掉手机首屏 270px */
+    if (slotsBox) slotsBox.style.display = SKATE_MODE === 'drag' ? '' : 'none';
   }
   function assignSlot(num, r) {
     var row = rowOf(num);
@@ -558,7 +563,7 @@ function refreshOffState() {
     if (cap) cap.textContent = d.checked_n;
     var note = document.getElementById('roster-note');
     if (note) note.textContent = (SCORE ? '上场 ' + N + ' 支队伍' : '上场 ' + N + ' 名选手') +
-      ' · 盲评原则：评分页仅显示背番号' +
+      ' · 盲评原则：评分页仅显示背号' +
       (N - d.checked_n > 0 ? ' · 未检录 ' + (N - d.checked_n) + ' 人置灰不可评' : '');
     CHECKED = d.checked_n;
     if (typeof renderMark === 'function') renderMark();

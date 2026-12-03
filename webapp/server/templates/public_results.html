@@ -1,23 +1,10 @@
 {% extends "base.html" %}
 {% block cid %}{{ comp.id if comp else 0 }}{% endblock %}
 {% block title %}成绩查询{% endblock %}
-{% block nav %}<a href="/public/team-standings?comp={{ comp.id }}">团体总分</a><a href="/public/schedule?comp={{ comp.id }}">赛程</a><a href="/screen">大屏</a>{% endblock %}
+{% block nav %}<a href="/competitions/{{ comp.id }}">赛事主页</a><a href="/public/schedule?comp={{ comp.id }}">赛程</a><a href="/public/results?comp={{ comp.id }}">成绩</a><a href="/public/team-standings?comp={{ comp.id }}">团体总分</a><a href="/screen?comp={{ comp.id }}">大屏</a>{% endblock %}
 {% block content %}
-<h1>{% if comp %}{{ comp.name }}{% endif %} · 成绩查询</h1>
+<h1>{% if comp %}{{ comp.name }}{% endif %} · 成绩公告</h1>
 {% include "_lookup_widget.html" %}
-{% if standings and standings.standings %}
-<div class="card">
-  <h2>团体总分榜（单位）</h2>
-  <table><tr><th>名次</th><th>单位</th><th class="num">总分</th><th>各项目得分</th></tr>
-  {% set ns = namespace(rank=0, prev=None) %}{# R149：同分并列 #}
-  {% for s in standings["standings"] %}
-  {% if s["total"] != ns.prev %}{% set ns.rank = loop.index %}{% endif %}{% set ns.prev = s["total"] %}
-  <tr><td>{{ ns.rank }}</td><td>{{ s["unit"] }}</td><td class="num">{{ s["total"] }}</td>
-      <td class="muted">{% for p, v in s["per_project"].items() %}{{ pn.get(p, p) }}={{ v }} {% endfor %}</td></tr>
-  {% endfor %}</table>
-  <p class="muted">口径：名次赋分（第1~8名 9-7-6-5-4-3-2-1），仅计各项目最末轮；双人跨单位归主报单位。</p>
-</div>
-{% endif %}
 {% if payload %}
 <div class="anchor-bar">{% for p in payload %}<a href="#ev-{{ p.ev.code }}" class="anchor-chip">第{{ p.ev.run_seq or "—" }}场 {{ p.ev.name }}</a>{% endfor %}</div>
 {% endif %}
@@ -28,6 +15,20 @@
 </div>
 {% endfor %}
 {% if not payload %}<p class="muted">暂无已发布成绩。</p>{% endif %}
+{# R157：团体总分挪到各场成绩之后——观众主要查单场成绩，总分是补充信息 #}
+{% if standings and standings.standings %}
+<div class="card">
+  <h2>团体总分榜（单位）</h2>
+  <table class="ts-table"><tr><th>名次</th><th>单位</th><th class="num">总分</th><th>各项目得分</th></tr>
+  {% set ns = namespace(rank=0, prev=None) %}{# R149：同分并列 #}
+  {% for s in standings["standings"] %}
+  {% if s["total"] != ns.prev %}{% set ns.rank = loop.index %}{% endif %}{% set ns.prev = s["total"] %}
+  <tr><td>{{ ns.rank }}</td><td>{{ s["unit"] }}</td><td class="num">{{ s["total"] }}</td>
+      <td class="muted">{% for p, v in s["per_project"].items() %}{{ pn.get(p, p) }}={{ v }} {% endfor %}</td></tr>
+  {% endfor %}</table>
+  <p class="muted">口径：名次赋分（第1~8名 9-7-6-5-4-3-2-1），仅计各项目最末轮；双人跨单位归主报单位。</p>
+</div>
+{% endif %}
 {% endblock %}
 {% block scripts %}
 /* R41：观众页不使用 SSE（长连接留给工作人员端），发布/变更由 8s 轮询刷新（上限 8s 延迟，观众场景足够） */

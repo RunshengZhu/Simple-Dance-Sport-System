@@ -60,7 +60,8 @@
       <td>{{ {"compadmin": "赛事管理员", "marshal": "检录长/检录员", "host": "主持人", "judge": "裁判"}.get(l.role, l.role) }}</td>
       <td><b>{{ l.username }}</b></td>
       <td>{{ l.name }}</td>
-      <td class="table-fit dl-url"><a href="{{ l.url }}" target="_blank" onclick="event.stopPropagation()">{{ l.url }}</a></td>
+      {# R157：不再整段展示长链接（token 文本两行还容易误触）——「打开」+「复制」+「二维码」三个动作 #}
+      <td class="dl-url"><a href="{{ l.url }}" target="_blank" onclick="event.stopPropagation()">打开 ↗</a></td>
       <td><button class="btn small secondary" onclick="event.stopPropagation();toggleQr({{ loop.index }})">二维码</button>
           <button class="btn small secondary" onclick="event.stopPropagation();copyText('{{ l.url }}', '已复制 {{ l.username }} 的直达链接')">复制</button></td>
     </tr>

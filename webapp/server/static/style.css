@@ -32,6 +32,7 @@
   --cream: #f7f0e8;
   --cream-line: #e5d9c5;
   --header-bg: rgba(255, 255, 255, .93);
+  --header-solid: #ffffff;
   --scroll-thumb: #cfc8ba;
   --shadow-kp: 0 4px 16px rgba(0, 0, 0, .08);
   color-scheme: light;
@@ -100,9 +101,11 @@ tr.rank-1 td { background: var(--warn-soft); font-weight: 600; }
 .btn.small { padding: 4px 11px; font-size: .87rem; }
 .btn.loading { opacity: .6; pointer-events: none; }
 
-/* ---- R79 赛事管理壳：常驻赛事条（阶段化导航，移动端横向滚动） ---- */
+/* ---- R79 赛事管理壳：常驻赛事条（阶段化导航，移动端横向滚动） ----
+   R157：桌面吸顶时避让站点页头（--header-h，见 ≥720 媒体查询），不再盖住 header；
+   手机端（≤719）取消吸顶——原 263px 吸顶条占手机屏 1/3 且完全遮住页头。 */
 .comp-bar {
-  position: sticky; top: 0; z-index: 40; margin: -18px -18px 18px; padding: 8px 18px 10px;
+  position: sticky; top: var(--header-h, 0px); z-index: 40; margin: -18px -18px 18px; padding: 8px 18px 10px;
   background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px);
   border-bottom: 1px solid var(--line);
 }
@@ -208,6 +211,7 @@ body.judge-sheet .btn.big { width: 100%; margin-top: 14px; }
 
 /* 平板：720~1080 —— 双列网格生效、排版微缩、保留桌面结构 */
 @media (min-width: 720px) {
+  :root { --header-h: 56px; }   /* R157：comp-bar 吸顶避让站点页头 */
   .grid.c2 { grid-template-columns: 1fr 1fr; }
   .grid.c3 { grid-template-columns: 1fr 1fr; }   /* 平板 c3 降两列 */
   main { padding: 20px; max-width: 100%; }
@@ -528,6 +532,7 @@ html[data-theme="dark"] {
   --cream: #262b33;
   --cream-line: #3a404c;
   --header-bg: rgba(28, 31, 38, .92);
+  --header-solid: #1c1f26;
   --scroll-thumb: #3a404c;
   --off-bg: #22262e;
   --off-line: #343a44;
@@ -931,9 +936,9 @@ body.judge-sheet header { position: static; backdrop-filter: none; }
 .judge-sheet .submit-bar { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
 .judge-sheet { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 /* 移动端禁用毛玻璃（iOS Safari 滚动时 backdrop-filter 层重建导致 sticky 元素消失的知名 bug），
-   用不透明背景替代，视觉几乎无差 */
+   用实色背景替代——R157 之前沿用的 .93 半透明在实色化后仍会透出滚动正文，与导航文字叠字 */
 @media (max-width: 640px) {
-  header, .comp-bar { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--header-bg); }
+  header, .comp-bar { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--header-solid, var(--header-bg)); }
   .comp-bar { background: var(--bg, #f5f3ef); }
 }
 
@@ -1021,7 +1026,7 @@ tr.scoring-now td { background: rgba(192,57,43,.08); }
   display: flex; align-items: center; justify-content: center;
   box-shadow: 0 4px 16px rgba(0,0,0,.3); transform: translateZ(0);
 }
-.judge-sheet .onb-fab { bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }   /* 避开常驻提交栏 */
+.judge-sheet .onb-fab { bottom: calc(132px + env(safe-area-inset-bottom, 0px)); }   /* 避开常驻提交栏（进度行+按钮两行） */
 .onb-overlay {
   position: fixed; inset: 0; z-index: 95; background: rgba(0,0,0,.55);
   display: flex; align-items: flex-end; justify-content: center; transform: translateZ(0);
@@ -1621,3 +1626,144 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
 .pp-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; }
 .pp-main { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
 .pp-count.pp-limit { color: var(--warn); font-weight: 700; }
+
+/* ================= R157 全角色评审迭代 =================
+   三大布局根因：手机表格策略 / 页头两行化 / comp-bar 吸顶（规则分散在上方对应小节）。
+   本块收口各页面的具体修复。 */
+
+/* —— 手机页头：品牌行 + 导航行（长身份标签不再压住品牌/主题按钮被裁出屏） —— */
+@media (max-width: 719px) {
+  header { flex-wrap: wrap; row-gap: 3px; padding: 7px 10px 5px; }
+  header .brand { flex: 0 0 auto; }
+  header .theme-toggle { margin-left: auto; }
+  header nav { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+  header nav > span { color: var(--muted); font-size: .86rem; }
+}
+
+/* —— comp-bar 手机端：取消吸顶；步骤横幅收窄（上一步/下一步与二级导航重复） —— */
+@media (max-width: 719px) {
+  .comp-bar { position: static; }
+  .prep-step-banner { padding: 5px 12px; }
+  .prep-step-links { display: none; }
+}
+
+/* —— 数据页加宽：报名明细 / 执行总表 / 结果中心 表列多，1080px 容器过挤 —— */
+body.body-wide main { max-width: 1360px; }
+
+/* —— 报名设置：开关与标签同行；三列对齐（此前 auto-fit 出 5+1 断行） —— */
+#reg-settings .switch-line { display: flex; align-items: center; gap: 8px; white-space: nowrap;
+  min-height: 38px; padding: 8px 12px; border: 1px solid var(--line-strong, var(--line));
+  border-radius: 10px; background: var(--card); cursor: pointer; }
+#reg-settings .switch-line input { margin: 0; flex: 0 0 auto; }
+#reg-settings .switch-line b { font-weight: 600; }
+#reg-settings .reg-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 719px) { #reg-settings .reg-grid { grid-template-columns: 1fr; } }
+
+/* —— 报名链接：输入框铺满 + 行内「复制」 —— */
+.ul-row { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.ul-row input { flex: 1 1 140px; min-width: 0; max-width: 560px; }
+.ul-row .btn { flex: 0 0 auto; }
+#entry-public { max-width: 560px; }
+
+/* —— 报名明细（rc-table）：桌面 7 列；手机卡片化，搭档/单位并入选手格 —— */
+.rc-more { margin-top: 4px; font-size: .85rem; }
+.rc-more summary { cursor: pointer; color: var(--muted); }
+.rc-more[open] summary { color: var(--txt); }
+.rc-more-body { padding: 4px 0 0 2px; line-height: 1.6; }
+.rc-pu { display: none; color: var(--muted); font-size: .85rem; margin-top: 2px; }
+@media (max-width: 719px) {
+  .rc-table, .rc-table tbody { display: block; }
+  .rc-table thead { display: none; }
+  .rc-table tr.rc-row { display: grid; grid-template-columns: auto auto 1fr;
+    grid-template-areas: "ck st act" "pe pe pe" "pj pj pj"; gap: 5px 10px;
+    padding: 11px 2px; border-bottom: 1px solid var(--line); align-items: start; }
+  .rc-table td { display: block; border: none; padding: 0; }
+  .rc-table td:nth-child(1) { grid-area: ck; }
+  .rc-table td:nth-child(2) { grid-area: st; white-space: nowrap; }
+  .rc-table td:nth-child(3) { grid-area: pe; min-width: 0; }
+  .rc-table td:nth-child(6) { grid-area: pj; min-width: 0; }
+  .rc-table td:nth-child(7) { grid-area: act; }
+  .rc-table td:nth-child(4), .rc-table td:nth-child(5) { display: none; }
+  .rc-pu { display: block; }
+  .rc-table tr.cf-detail { display: block; padding: 0 0 8px; }
+  .rc-table tr.cf-detail td { display: block; padding: 0; }
+  /* display:block/grid 会压过 [hidden] 的 UA 样式——冲突详情收起态必须显式隐藏 */
+  .rc-table tr.cf-detail[hidden] { display: none; }
+  /* 内嵌「全部报名条目」对比表：列多，保持横滑不压扁 */
+  .rc-table tr.cf-detail table { min-width: 560px; }
+}
+
+/* —— 设项表手机卡片化：编号+项目+操作一行，画像与报名数成行（此前项目名一字一行） —— */
+@media (max-width: 640px) {
+  #proj-list table, #proj-list tbody { display: block; }
+  #proj-list thead, #proj-list tr:first-child { display: none !important; }   /* 无 thead，表头是首行 */
+  #proj-list tr[data-prow] { display: grid; grid-template-columns: auto 1fr auto;
+    grid-template-areas: "no name act" "desc desc desc" "cnt cnt cnt"; gap: 4px 10px;
+    padding: 10px 2px; border-bottom: 1px solid var(--line); align-items: start; }
+  #proj-list tr[data-prow] td { display: block; border-bottom: none; padding: 0; }
+  #proj-list tr[data-prow] td:nth-child(1) { grid-area: no; }
+  #proj-list tr[data-prow] td:nth-child(2) { grid-area: name; min-width: 0; }
+  #proj-list tr[data-prow] td:nth-child(3) { grid-area: desc; max-width: none; }
+  #proj-list tr[data-prow] td:nth-child(4) { grid-area: cnt; color: var(--muted); font-size: .85rem; }
+  #proj-list tr[data-prow] td:nth-child(5) { grid-area: act; }
+  #proj-list tr[data-prow] td:nth-child(5) span { display: inline-flex; gap: 4px; }
+  /* 内联编辑态：整行表单跨满（td[colspan] 不参与上方 areas） */
+  #proj-list tr[data-prow] td[colspan] { grid-column: 1 / -1; }
+}
+
+/* —— 打印台手机卡片化：状态+证书并为一行；操作按钮纵向排（不再裁切「证书」入口） —— */
+@media (max-width: 640px) {
+  .pt-table thead, .pt-table tr:first-child { display: none !important; }
+  .pt-table, .pt-table tbody { display: block; }
+  .pt-table tr.pt-row { display: grid; grid-template-columns: 28px 1fr auto;
+    grid-template-areas: "ck name act" "ck meta act" "ck cert act"; align-items: center;
+    gap: 3px 10px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+  .pt-table tr.pt-row td { display: block; border: none; padding: 0; }
+  .pt-table tr.pt-row td:nth-child(1) { grid-area: ck; }
+  .pt-table tr.pt-row td:nth-child(2) { grid-area: name; min-width: 0; }
+  .pt-table tr.pt-row td:nth-child(3) { grid-area: meta; }
+  .pt-table tr.pt-row td:nth-child(4) { grid-area: cert; }
+  .pt-table tr.pt-row td:nth-child(5) { grid-area: act; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+  .pt-table tr.pt-row td:nth-child(5) .btn { white-space: nowrap; }
+  .pt-table tr.pt-row td:nth-child(5) .muted { font-size: .8rem; white-space: nowrap; }
+  .pt-table .tag { white-space: nowrap; }
+}
+
+/* —— 超管赛事列表手机卡片化（6 列：ID/名称/日期/地点/状态/操作，后三列窄屏重排） —— */
+@media (max-width: 640px) {
+  #tbl, #tbl tbody { display: block; }
+  #tbl { min-width: 0 !important; }   /* 覆盖 .tbl-scroll table 的 640px——卡片化后单列排布 */
+  #tbl tr:first-child { display: none !important; }   /* 表头行 */
+  #tbl tr { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+  #tbl td { display: block; border: none; padding: 0; }
+  #tbl td:first-child { display: none !important; }
+  #tbl td:nth-child(6) { display: flex; flex-wrap: wrap; gap: 6px 6px; }
+  #tbl td:nth-child(6) .btn { padding: 7px 11px; font-size: .86rem; margin: 0; }
+}
+
+/* —— 公众团体总分榜：「各项目得分」窄屏换行（此前挤压单位名竖排），只作用于该表 —— */
+@media (max-width: 640px) {
+  .ts-table td:last-child { white-space: normal; overflow-wrap: anywhere; }
+  .ts-table td:nth-child(2) { white-space: nowrap; }
+}
+
+/* —— 表单行（新建分层/导出工具等）：窄屏允许换行，输入框不再被挤到 33px —— */
+@media (max-width: 640px) {
+  .lookup-row { flex-wrap: wrap; }
+  .lookup-row input { flex: 1 1 150px; }
+  .lookup-row select { flex: 0 1 auto; max-width: 60%; }
+  .lookup-row .btn { flex: 0 0 auto; }
+}
+
+/* —— 公众主页：工作人员入口卡折叠态样式 —— */
+details.card.comp-login > summary { cursor: pointer; list-style: revert; }
+details.card.comp-login > summary::marker { color: var(--muted); }
+
+/* —— 公众赛程页：打印/导出工具折叠 —— */
+details.ps-tools { margin: 0 0 12px; }
+details.ps-tools > summary { cursor: pointer; padding: 8px 12px; border: 1px dashed var(--line-strong, var(--line));
+  border-radius: 10px; list-style: revert; }
+details.ps-tools[open] > summary { margin-bottom: 8px; }
+
+/* —— 裁判页：深色下不可用导航按钮（off）改用 muted 字色，不再几乎隐形 —— */
+html[data-theme="dark"] .judge-sheet .sn-btn.off { color: var(--muted); opacity: .8; }

@@ -9,16 +9,18 @@
 <h1>晋级确认</h1>
 <div class="card">
   <label>项目</label>
-  <select id="proj">
+  <select id="proj" onchange="advJump()">
     {% for p in projects %}<option value="{{ p }}" {% if p == project %}selected{% endif %}>{{ project_labels[p] }}</option>{% endfor %}
   </select>
   <label>轮次</label>
-  <select id="rnd">
+  <select id="rnd" onchange="advJump()">
     {% for r in rounds %}<option value="{{ r }}" {% if r == round %}selected{% endif %}>第 {{ r }} 轮</option>{% endfor %}
   </select>
-  <button class="btn secondary" onclick="location.href='?project='+document.getElementById('proj').value+'&round='+document.getElementById('rnd').value">生成预案</button>
+  <button class="btn secondary" onclick="advJump()">生成预案</button>
   <span class="muted">本类合计晋级名额（各场之和）：{{ adv or 0 }} ·
-    {% if next_exists %}下一轮已配置{% else %}<span class="tag warn">赛程中无下一轮（决赛轮）</span>{% endif %}</span>
+    {% if not next_exists %}<span class="tag warn">赛程中无下一轮（决赛轮）</span>
+    {% elif not adv %}<span class="tag warn">各场晋级名额均为 0——先在「④ 赛程编排」给场次设置晋级人数</span>
+    {% else %}下一轮已配置{% endif %}</span>
 </div>
 {% if plan.per_event %}
 {% if plan.overflow %}
@@ -164,6 +166,9 @@
 {% endblock %}
 {% block scripts %}
 var CID = {{ comp.id }}, PROJECT = {{ project|tojson }}, ROUND = {{ round }};
+function advJump() {
+  location.href = '?project=' + document.getElementById('proj').value + '&round=' + document.getElementById('rnd').value;
+}
 document.getElementById('confirm-btn')?.addEventListener('click', async function () {
   var soloChecks = document.querySelectorAll('.adv-check.solo-check');
   if (soloChecks.length) {

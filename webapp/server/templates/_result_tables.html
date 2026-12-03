@@ -1,5 +1,5 @@
 <table>
-  <tr><th>名次</th><th>背番号</th><th>得分</th><th>总分</th><th>晋级</th><th>并列</th></tr>
+  <tr><th>名次</th><th>背号</th><th>得分</th><th>总分</th><th>晋级</th><th>并列</th></tr>
   {% for r in result["overall_results"] %}
   <tr>
     <td>{{ r["rank"] }}</td><td>{{ r["competitor_number"] }}</td>
@@ -13,7 +13,7 @@
 {% for dance, lst in result["dance_results"].items() %}
 <h3>{{ dance }}</h3>
 <table>
-  <tr><th>名次</th><th>背番号</th><th>得分</th></tr>
+  <tr><th>名次</th><th>背号</th><th>得分</th></tr>
   {% for r in lst %}<tr><td>{{ r["rank"] }}</td><td>{{ r["competitor_number"] }}</td><td>{{ r["total_score"] }}</td></tr>{% endfor %}
 </table>
 {% endfor %}

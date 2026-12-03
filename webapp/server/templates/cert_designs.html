@@ -53,9 +53,11 @@ var design = {id: 0, name: '', bg_type: 'none', bg_url: '', fields: []};
 var pendingBg = null;          /* 新选择尚未保存的背景 {type, b64} */
 var selectedIdx = -1;
 var boxEls = [];
+{% set _sd = (comp.date or '') ~ '' %}
 var SAMPLES = {name: '王小明', names_all: '王小明、李小红、张三、李四、王五',
                project: '新生标准华尔兹单项', rank_cn: '第一名', rank_num: '1',
-               date: '2026年11月22日', unit: '示例大学', custom: ''};
+               date: '{% if _sd and "-" in _sd %}{{ _sd.split("-")[0] }}年{{ _sd.split("-")[1] | int }}月{{ _sd.split("-")[2] | int }}日{% else %}比赛日期{% endif %}',
+               unit: '示例大学', custom: ''};
 
 function bgUrl() {
   return design.bg_type !== 'none' ? '/api/events/' + CID + '/certs/designs/' + design.id + '/bg?preview=1&v=' + design.id + '-' + (design.fields.length) : '';

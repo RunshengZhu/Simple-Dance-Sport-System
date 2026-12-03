@@ -62,13 +62,13 @@ function renderResults() {
   var rows, head;
   if (isMarkPrelim) {
     /* R149：Mark制预赛=晋级名单口径——全行展示 + 晋级列，票数不是名次 */
-    head = '<tr><th>背番号</th><th>选手 / 队伍</th><th>Mark数</th><th>晋级</th></tr>';
+    head = '<tr><th>背号</th><th>选手 / 队伍</th><th>Mark数</th><th>晋级</th></tr>';
     rows = (p.results || []).map(function (r) {
       return '<tr><td>' + esc(r.competitor_number) + '</td><td>' + esc(r.competitor_name || '') + '</td><td>' +
         esc(r.total_score) + '</td><td>' + (r.advancement_status ? '<b class="ok-text">✓ 晋级</b>' : '<span class="muted">未晋级</span>') + '</td></tr>';
     }).join('');
   } else {
-    head = '<tr><th>名次</th><th>背番号</th><th>选手 / 队伍</th><th>总分</th></tr>';
+    head = '<tr><th>名次</th><th>背号</th><th>选手 / 队伍</th><th>总分</th></tr>';
     rows = (p.results || []).slice(0, 8).map(function (r) {
       return '<tr' + (String(r.rank) === '1' ? ' class="rank-1"' : '') + '><td>' + esc(r.rank) + '</td><td>' + esc(r.competitor_number) + '</td><td>' +
         esc(r.competitor_name || '') + '</td><td>' + esc(r.total_score) + '</td></tr>';

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block cid %}{{ comp.id if comp else 0 }}{% endblock %}
 {% block title %}{{ comp.name }} · 体育舞蹈工具箱{% endblock %}
-{% block nav %}<a href="/competitions">公开赛事</a><a href="/">首页</a>{% endblock %}
+{% block nav %}<a href="/public/schedule?comp={{ comp.id }}">赛程</a><a href="/public/results?comp={{ comp.id }}">成绩</a><a href="/public/team-standings?comp={{ comp.id }}">团体总分</a><a href="/screen?comp={{ comp.id }}">大屏</a><a href="/competitions">公开赛事</a>{% endblock %}
 {% block content %}
 <section class="portal-hero" style="padding-bottom:12px">
   <h1>{{ comp.name }}</h1>
@@ -51,15 +51,15 @@
 </nav>
 {% endif %}
 
-<div class="card comp-login">
-  <b>参赛与工作人员入口</b>
+<details class="card comp-login">
+  <summary><b>参赛与工作人员入口</b> <span class="muted">（裁判 / 检录 / 主持 / 赛事管理员）</span></summary>
   <div class="portal-links" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px">
     <a class="btn" href="/competitions/{{ comp.id }}/login?role=judge">裁判评分入口</a>
     <a class="btn secondary" href="/competitions/{{ comp.id }}/login?role=marshal">检录入口</a>
     <a class="btn secondary" href="/competitions/{{ comp.id }}/login?role=host">主持入口</a>
     <a class="btn secondary" href="/competitions/{{ comp.id }}/login?role=admin">赛事管理员入口</a>
     <button class="btn secondary portal-doc" id="copy-judge-link">复制裁判直达链接</button>
-    {% if is_comp_admin %}<a class="btn secondary" href="/events/{{ comp.id }}/setup">编辑赛事信息 →</a>
+    {% if is_comp_admin %}<a class="btn secondary" href="/events/{{ comp.id }}/overview">赛事信息与筹备 →</a>
       <a class="btn secondary" href="/events/{{ comp.id }}/direct-links" target="_blank">各角色免密直达链接 →</a>{% endif %}
   </div>
   <p class="muted" style="margin:10px 0 0;font-size:.88rem">
@@ -67,7 +67,7 @@
       <a href="/public/results?comp={{ comp.id }}">成绩</a> ·
       <a href="/public/team-standings?comp={{ comp.id }}">团体总分</a> ·
       <a href="/screen?comp={{ comp.id }}">大屏</a></p>
-</div>
+</details>
 
 <h2 id="sec-schedule">赛程</h2>
 <div class="card table-fit">
@@ -96,7 +96,7 @@
       {% endif %}
       {% if e.results %}
       <table class="mini">
-        <tr><th>名次</th><th>背番号</th><th>选手 / 队伍</th><th class="num">总分</th></tr>
+        <tr><th>名次</th><th>背号</th><th>选手 / 队伍</th><th class="num">总分</th></tr>
         {% for r in e.results %}
         <tr><td><b>{{ r.rank }}</b></td><td>{{ r.number }}</td><td>{{ r.name or "—" }}</td><td class="num">{{ r.total }}</td></tr>
         {% endfor %}
@@ -117,7 +117,7 @@
     {% if p.is_mark and not p.is_final %}
     {# R149：Mark制预赛不显示名次列（并列票数序号会被误读成名次） #}
     <table>
-      <tr><th>背番号</th><th>选手 / 队伍</th><th class="num">Mark数</th><th>晋级</th></tr>
+      <tr><th>背号</th><th>选手 / 队伍</th><th class="num">Mark数</th><th>晋级</th></tr>
       {% for r in p.results %}
       <tr><td>{{ r.competitor_number }}</td><td>{{ r.competitor_name or "—" }}</td><td class="num">{{ r.total_score }}</td>
       <td>{% if r.advancement_status %}<b class="ok-text">✓ 晋级</b>{% else %}<span class="muted">未晋级</span>{% endif %}</td></tr>
@@ -126,7 +126,7 @@
     {% if p.adv %}<p class="muted" style="font-size:.85rem;margin:6px 0 0">Mark制预赛：以全部裁判 Mark 票数取前 {{ p.adv }} 名（对）晋级，同票并列一并晋级；票数不代表名次。</p>{% endif %}
     {% else %}
     <table>
-      <tr><th>名次</th><th>背番号</th><th>选手 / 队伍</th><th class="num">总分</th><th>{{ "录取" if p.is_final else "晋级" }}</th></tr>
+      <tr><th>名次</th><th>背号</th><th>选手 / 队伍</th><th class="num">总分</th><th>{{ "录取" if p.is_final else "晋级" }}</th></tr>
       {% for r in p.results %}
       <tr>
         <td><b>{{ r.rank }}</b></td>

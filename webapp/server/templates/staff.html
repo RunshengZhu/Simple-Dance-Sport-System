@@ -5,22 +5,27 @@
 <a href="#" id="logout">退出</a>
 {% endblock %}
 {% block content %}
-<h1>{% if comp %}{{ comp.name }} · {% endif %}{{ '主持台' if role == 'host' else '检录台' }}
-  <span class="tag acc">{{ '主持人' if role == 'host' else '检录长/检录员' }}</span>
-  <span class="muted">当前身份：{{ who or '—' }}</span>
-  <a class="btn small secondary" href="/staff-guide?role={{ role }}" target="_blank">? 流程说明（带截图）</a>
-</h1>
+<div class="st-head">
+  <h1>{{ '主持台' if role == 'host' else '检录台' }}
+    <span class="tag acc">{{ '主持人' if role == 'host' else '检录长/检录员' }}</span></h1>
+  <span class="muted st-who">{{ comp.name if comp }} · {{ who or '—' }}</span>
+  <a class="btn small secondary" href="/staff-guide?role={{ role }}" target="_blank">? 流程说明</a>
+</div>
 {% if not comp %}<div class="card"><p class="muted">暂无激活赛事。</p></div>{% endif %}
 
-<div class="card">
+<div class="card st-filter">
   <h2>场次筛选</h2>
   <div class="status-filter">
     <button class="sf-btn active" data-f="all">全部</button>
-    <button class="sf-btn" data-f="need">待检录</button>
+    <button class="sf-btn" data-f="need">进行中</button>
     <button class="sf-btn" data-f="done">已完成</button>
   </div>
-  <input id="staff-search" placeholder="搜场次编号/名称" title="输入后回车定位首个匹配" style="margin-top:8px">
-  <button class="btn secondary" id="scene-index-btn" aria-expanded="false" aria-haspopup="dialog" style="margin-top:8px">场次索引</button>
+  {# R157 手机端：搜索/索引折进「更多」，当前场次条直接露出——首屏即可操作 #}
+  <details class="st-filter-more" open>
+    <summary>🔍 搜索 / 场次索引</summary>
+    <input id="staff-search" placeholder="搜场次编号/名称" title="输入后回车定位首个匹配" style="margin-top:4px">
+    <button class="btn secondary" id="scene-index-btn" aria-expanded="false" aria-haspopup="dialog" style="margin-top:6px">场次索引</button>
+  </details>
   {# R149 当前场次条：检录/主持台打开即见「现在该处理哪一场」，不必在 40+ 张卡里翻找 #}
   <div id="st-now" style="display:none;margin-top:10px"></div>
 </div>
@@ -202,6 +207,12 @@ document.getElementById('logout').onclick = async function () {
   await api('POST', '/api/logout', {});
   location.href = CID ? '/competitions/' + CID + '/login' : '/competitions';   /* R149：回到本赛事登录页，而非总管理员登录 */
 };
+
+/* R157：窄屏默认收起「搜索/索引」折叠区（桌面保持展开） */
+if (window.matchMedia && window.matchMedia('(max-width: 719px)').matches) {
+  var more = document.querySelector('details.st-filter-more');
+  if (more) more.open = false;
+}
 
 /* ---------- 检录状态轻刷新（不重载、不移动视口） ---------- */
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
@@ -433,7 +444,7 @@ if (CID) connectSSE('/api/events/' + CID + '/stream', {
     x.addEventListener('click', close);
     head.appendChild(title); head.appendChild(x);
     var body = document.createElement('div'); body.className = 'si-body';
-    body.appendChild(buildGroup('待检录', cs.need));
+    body.appendChild(buildGroup('进行中', cs.need));
     body.appendChild(buildGroup('已完成', cs.done));
     drawer.appendChild(head); drawer.appendChild(body);
     document.body.appendChild(drawer);

@@ -50,7 +50,7 @@
 {% endmacro %}
 <h1>场次控制台 · {{ ev.name }} <span class="muted">{{ ev.code }} / {{ ev.project_code }} 第{{ ev.round }}轮 / {{ ev.scoring_type }}</span></h1>
 {% set st_names = {"pending": "待开始", "scoring": "评分中", "calculated": "已计算", "published": "已发布"} %}
-<p>状态：<b id="status">{{ st_names.get(ev.status, ev.status) }}</b>{% if ev.published %} <span class="ok">已发布</span>{% endif %}
+<p>状态：<b id="status">{{ st_names.get(ev.status, ev.status) }}</b>
  　舞种：{{ dances|join("、") }}
  {% if checked_n < total %}· <span class="err">检录 {{ checked_n }}/{{ total }}（未检录背号裁判无法评分）</span>{% else %}· <span class="ok">检录 {{ checked_n }}/{{ total }}</span>{% endif %}</p>
 {% if ev.status == 'pending' %}
@@ -80,7 +80,7 @@
 <div class="card card-result">
   <h2>结果</h2>
   <p>
-    <button class="btn" onclick="publish()">发布（进大屏）</button>
+    <button class="btn" onclick="publish()">{{ '重新发布（进大屏）' if ev.published else '发布（进大屏）' }}</button>
     <button class="btn secondary" onclick="calc()">手动计算/重算</button>
     <button class="btn secondary" onclick="calcPublish()">计算并发布</button>
     <button class="btn danger" onclick="unpublish()">撤回发布</button>

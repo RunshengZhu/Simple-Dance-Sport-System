@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_comp_bar.html" import bar with context %}
 {% block cid %}{{ comp.id }}{% endblock %}
+{% block bodyclass %}body-wide{% endblock %}
 {% block title %}设项与报名 · {{ comp.name }}{% endblock %}
 {% block nav %}{% endblock %}
 {% block content %}
@@ -80,8 +81,11 @@
     <img id="entry-qr" alt="公开报名二维码" style="width:120px;height:120px;border:1px solid var(--line-strong);border-radius:8px">
     <div style="flex:1;min-width:220px">
       <label>公开报名链接</label>
-      <input id="entry-public" readonly onclick="this.select()">
-      <p class="muted" style="margin:4px 0 0">右键二维码可复制/保存，供海报印刷；链接可直接发到社交群。</p>
+      <div class="ul-row">
+        <input id="entry-public" readonly onclick="this.select()">
+        <button class="btn small secondary" id="entry-copy" type="button">复制</button>
+      </div>
+      <p class="muted" style="margin:4px 0 0">点「复制」直接发到社交群；二维码右键可保存，供海报印刷。</p>
     </div>
   </div>
   <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:10px">
@@ -126,6 +130,13 @@ async function load() {
   DATA = await api('GET', '/api/events/' + CID + '/registrations');
   renderProjects();
   renderEntryLinks();
+  /* 报名页地址显示为可复制的完整 URL（相对路径发不出去） */
+  var ru = document.getElementById('reg-url');
+  if (ru) {
+    var abs = location.origin + ru.getAttribute('href');
+    ru.href = abs;
+    ru.textContent = abs.replace(/^https?:\/\//, '');
+  }
   var s = DATA.settings;
   document.getElementById('s-open').checked = !!s.open;
   document.getElementById('s-mode-individual').checked = s.modes.indexOf('individual') > -1;
@@ -149,11 +160,18 @@ async function renderEntryLinks() {
     var html = '<table><tr><th>单位</th><th>已报条目</th><th>管理员链接</th></tr>';
     d.unit_links.forEach(function (u) {
       html += '<tr><td><b>' + esc(u.unit) + '</b></td><td>' + u.count + '</td>' +
-        '<td><input readonly value="' + esc(u.url) + '" onclick="this.select()" style="width:100%"></td></tr>';
+        '<td><div class="ul-row"><input readonly value="' + esc(u.url) + '" onclick="this.select()">' +
+        '<button class="btn tiny secondary" data-ucopy="' + esc(u.url) + '" data-uname="' + esc(u.unit) + '">复制</button></div></td></tr>';
     });
     box.innerHTML = html + '</table>';
   } catch (e) { /* 忽略入口加载失败 */ }
 }
+/* R157：链接一键复制（长链接在输入框里看不全，更发不到手机） */
+document.getElementById('entry-copy').onclick = function () { copyText(document.getElementById('entry-public').value, '公开报名链接已复制'); };
+document.getElementById('unit-links').addEventListener('click', function (e) {
+  var b = e.target.closest('[data-ucopy]');
+  if (b) copyText(b.dataset.ucopy, '已复制「' + b.dataset.uname + '」的管理员链接');
+});
 document.getElementById('u-gen').onclick = async function () {
   var unit = document.getElementById('u-new').value.trim();
   if (!unit) { toast('请输入单位名称', 'err'); return; }
@@ -385,28 +403,36 @@ function renderList() {
   });
   var stTag = {pending: '<span class="tag warn">待审核</span>', approved: '<span class="tag ok">已通过</span>',
                rejected: '<span class="tag gray">未通过</span>', imported: '<span class="tag acc">已编入</span>'};
-  var html = '<table><tr><th></th><th>状态</th><th>选手</th><th>搭档</th><th>单位</th><th>项目</th><th>身份</th><th>联系</th><th>提交码</th><th>方式</th><th>时间</th><th>操作</th></tr>';
+  /* R157 重结构：12 列 → 7 列。身份/联系/提交码/方式/时间收进「详情」折叠；
+     手机端搭档/单位两列隐藏（信息并入选手格 .rc-pu），整行卡片化。 */
+  var html = '<table class="rc-table"><thead><tr><th></th><th>状态</th><th>选手</th><th class="hm">搭档</th><th class="hm">单位</th><th>项目</th><th>操作</th></tr></thead><tbody>';
   rows.forEach(function (r) {
     var projs = (r.projects || '').split(',').filter(Boolean)
       .map(function (p) { return esc(DATA.pnames[p] || p); }).join('、');
     var cf = DATA.conflicts && DATA.conflicts[String(r.id)];
     var badges = '';
     if (cf) badges = '<div style="margin-top:3px">' + cf.types.map(function (x) { return CONFLICT_TAG[x] || ''; }).join(' ') + '</div>';
-    html += '<tr data-rid="' + r.id + '">' +
+    var unit = esc(r.unit || r.unit_self || '—');
+    var puLine = (r.partner ? '搭档 ' + esc(r.partner) : '') +
+      (r.partner && (r.unit || r.unit_self) ? ' · ' : '') +
+      ((r.unit || r.unit_self) ? '单位 ' + unit : '');
+    html += '<tr class="rc-row" data-rid="' + r.id + '">' +
       '<td><input type="checkbox" class="r-sel" data-rid="' + r.id + '"></td>' +
       '<td>' + stTag[r.status] + '</td>' +
-      '<td><b>' + esc(r.name) + '</b>' +
+      '<td class="rc-person"><b>' + esc(r.name) + '</b>' +
         (cf ? ' <button type="button" class="btn tiny secondary cf-btn" data-rid="' + r.id + '" title="展开同名/同搭档的全部报名条目">关联 ' + (cf.related || []).length + '</button>' : '') +
         badges +
-        (r.review_note ? '<br><small class="muted">' + esc(r.review_note) + '</small>' : '') + '</td>' +
-      '<td>' + esc(r.partner || '—') + '</td>' +
-      '<td>' + esc(r.unit || r.unit_self || '—') + '</td>' +
-      '<td>' + projs + '</td>' +
-      '<td>' + esc(r.role || '—') + (r.partner_role ? '/' + esc(r.partner_role) : '') + '</td>' +
-      '<td>' + esc(r.contact_name || '') + '<br><small>' + esc(r.contact_phone || '') + '</small></td>' +
-      '<td><small>' + esc(r.submit_code) + '</small></td>' +
-      '<td>' + (r.mode === 'unit' ? '单位' : '个人') + '</td>' +
-      '<td><small>' + esc((r.created_at || '').slice(5, 16)) + '</small></td>' +
+        '<div class="rc-pu">' + puLine + '</div>' +
+        '<details class="rc-more"><summary>详情</summary><div class="rc-more-body muted">' +
+          '身份：' + esc(r.role || '—') + (r.partner_role ? ' / ' + esc(r.partner_role) : '') + '<br>' +
+          '联系：' + esc(r.contact_name || '—') + ' ' + esc(r.contact_phone || '') + '<br>' +
+          '提交：' + esc(r.submit_code) + ' · ' + (r.mode === 'unit' ? '单位报名' : '个人报名') + ' · ' + esc((r.created_at || '').slice(5, 16)) +
+          (r.note ? '<br>备注：' + esc(r.note) : '') +
+        '</div></details>' +
+        (r.review_note ? '<br><small class="muted">驳回理由：' + esc(r.review_note) + '</small>' : '') + '</td>' +
+      '<td class="hm">' + esc(r.partner || '—') + '</td>' +
+      '<td class="hm">' + unit + '</td>' +
+      '<td class="rc-proj">' + projs + '</td>' +
       '<td>' +
       '<span style="display:flex;gap:4px">' +
       (r.status !== 'approved' && r.status !== 'imported' ? '<button class="btn tiny ok" data-rid="' + r.id + '" data-act="approve">通过</button>' : '') +
@@ -414,7 +440,7 @@ function renderList() {
       '</span></td></tr>';
     if (cf) {
       /* 按选手聚合：跨提交码/跨单位的相关条目一眼对比 */
-      html += '<tr class="cf-detail" data-for="' + r.id + '" hidden><td></td><td colspan="11">' +
+      html += '<tr class="cf-detail" data-for="' + r.id + '" hidden><td></td><td colspan="6">' +
         '<div class="card" style="margin:4px 0;padding:8px 12px">' +
         '<b class="muted">该选手的全部报名条目</b>' +
         '<table style="margin-top:6px"><tr><th>条目</th><th>状态</th><th>方式</th><th>单位</th><th>搭档</th><th>项目</th><th>提交码</th><th>联系</th></tr>' +
@@ -428,7 +454,7 @@ function renderList() {
         '</table>' + (cf.note ? '<p class="muted" style="margin:6px 0 0">' + esc(cf.note) + '</p>' : '') + '</div></td></tr>';
     }
   });
-  html += '</table>';
+  html += '</tbody></table>';
   if (!rows.length) html = '<div class="muted">暂无报名记录' + (DATA.reg_open ? '' : '（报名未开放）') + '。</div>';
   document.getElementById('reg-list').innerHTML = html;
   paintConvertBtn();
@@ -517,6 +543,8 @@ function showConvertReport(r) {
   });
   box.style.display = parts.length ? '' : 'none';
   box.innerHTML = parts.length ? '<b>编入报告</b><ul style="margin:6px 0 0;padding-left:20px">' + parts.join('') + '</ul>' : '';
+  /* R157：操作发生在页面底部的明细表——报告必须滚进视野，不再只靠 toast */
+  if (parts.length) box.scrollIntoView({behavior: 'smooth', block: 'center'});
 }
 
 danceChips(document.getElementById('pj-dances'), []);

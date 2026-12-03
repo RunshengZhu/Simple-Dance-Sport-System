@@ -43,40 +43,40 @@ def test_admin_setup_flow(page, base_url, tmp_path):
     }""")
     assert cid, "应能从列表拿到新赛事 cid"
 
-    # ─── 筹备向导：第2步导入选手 → 第3步导入裁判（向导格式=报名总表 9 列 / 裁判 2 列）
+    # ─── R157 旧筹备向导已下线：/setup 应 302 到赛事总览
     page.goto("/events/%d/setup" % cid)
-    page.wait_for_timeout(500)
-    page.click('button[data-go="2"]')   # 进入报项导入窗格
-    page.wait_for_timeout(300)
+    page.wait_for_timeout(700)
+    assert "/events/%d/overview" % cid in page.url, "旧向导应重定向到赛事总览"
+
     comp_csv = _csv_file(tmp_path, "competitors.csv",
-                         ["项目编号", "项目名称", "背番号", "选手姓名", "选手身份", "选手单位",
-                          "搭档姓名", "搭档身份", "搭档单位"],
-                         [["P01A", "测试单项", "%d" % n, "选手%d" % n, "新生", "甲院", "", "", ""]
-                          for n in range(101, 109)])
+                         ["背番号", "姓名", "学校/单位", "项目编号"],
+                         [["%d" % n, "选手%d" % n, "甲院", "XM"] for n in range(101, 109)])
     judges_csv = _csv_file(tmp_path, "judges.csv", ["姓名", "单位"],
                            [["裁判甲", "甲院"], ["裁判乙", "乙院"], ["裁判丙", "丙院"]])
-    page.set_input_files(".wiz-file[data-kind='competitors']", comp_csv)
-    page.click(".wiz-upload-btn[data-kind='competitors']")
-    page.wait_for_timeout(1200)
-    assert "导入成功 8" in page.text_content(".wiz-result[data-kind='competitors']"), "选手导入成功 8 条"
-    page.click('button[data-go="3"]')   # 进入导入裁判窗格
-    page.wait_for_timeout(300)
-    page.set_input_files(".wiz-file[data-kind='judges']", judges_csv)
-    page.click(".wiz-upload-btn[data-kind='judges']")
-    page.wait_for_timeout(1200)
-    assert "导入成功 3" in page.text_content(".wiz-result[data-kind='judges']"), "裁判导入成功 3 条"
 
-    # ─── 向导第4步：生成默认赛程（competitors 导入不自动建场）
-    page.click('button[data-go="4"]')
-    page.wait_for_timeout(300)
-    page.click("#wiz-gen-schedule")
-    page.wait_for_timeout(1500)
-    assert "已生成" in page.text_content(".wiz-result[data-kind='schedule']"), "默认赛程应生成成功"
-
-    # ─── 赛程页可访问
-    page.goto("/events/%d/schedule" % cid)
+    # ─── ③ 参赛名单：导入报名总表（选手 8 条，项目编号 XM 自动建报项）
+    # 导入成功后 600ms 会 softReload——直接断言 reload 后的持久名单
+    page.goto("/events/%d/roster" % cid)
     page.wait_for_timeout(600)
-    assert "P01A" in page.content() or "场次" in page.content(), "赛程页应呈现项目/场次"
+    page.set_input_files("#f-competitors", comp_csv)
+    page.click("#go-competitors")
+    page.wait_for_timeout(1800)
+    assert "选手101" in page.content(), "选手导入成功（reload 后名单应出现选手101）"
+
+    # ─── ⑤ 工作人员与裁判：导入裁判 CSV（同样 600ms 后 reload，断言账号表出现）
+    page.goto("/events/%d/staff-links" % cid)
+    page.wait_for_timeout(600)
+    page.set_input_files("#f-judges", judges_csv)
+    page.click("#go-judges")
+    page.wait_for_timeout(1800)
+    assert "裁判甲" in page.content(), "裁判导入成功（reload 后账号/链接区应出现裁判甲）"
+
+    # ─── ④ 赛程编排：按报项生成默认赛程（confirm 弹窗接受）
+    page.on("dialog", lambda d: d.accept())
+    page.goto("/events/%d/schedule" % cid)
+    page.wait_for_timeout(700)
+    page.click("#gen-schedule-btn")
+    page.wait_for_timeout(1800)
 
     # ─── 执行总表：行展开 + 开场
     page.goto("/events/%d/runboard" % cid)
