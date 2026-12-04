@@ -427,6 +427,8 @@ function renderList() {
           '身份：' + esc(r.role || '—') + (r.partner_role ? ' / ' + esc(r.partner_role) : '') + '<br>' +
           '联系：' + esc(r.contact_name || '—') + ' ' + esc(r.contact_phone || '') + '<br>' +
           '提交：' + esc(r.submit_code) + ' · ' + (r.mode === 'unit' ? '单位报名' : '个人报名') + ' · ' + esc((r.created_at || '').slice(5, 16)) +
+          (r.team_members ? '<br>队员（' + (function () { try { return JSON.parse(r.team_members).length; } catch (e) { return '?'; } })() + '）：' +
+            esc((function () { try { return JSON.parse(r.team_members).join('、'); } catch (e) { return ''; } })()) : '') +
           (r.note ? '<br>备注：' + esc(r.note) : '') +
         '</div></details>' +
         (r.review_note ? '<br><small class="muted">驳回理由：' + esc(r.review_note) + '</small>' : '') + '</td>' +

@@ -8,7 +8,8 @@
 <h1>荣誉证书 <span class="muted">{{ ev.name }}</span>
   {% if ev.cert_printed_at %}<span class="tag ok">已打印（{{ ev.cert_printed_at }}）</span>
   {% else %}<span class="tag warn">未打印</span>{% endif %}</h1>
-<p class="muted">按名次顺序生成，<b>每位选手一份证书</b>（本人姓名在选手姓名栏）。证书设计（背景与文本框位置）为<b>赛事级</b>，在筹备阶段「⑥ 荣誉证书设计」维护。</p>
+<p class="muted">按名次顺序生成，<b>每位选手一份证书</b>（本人姓名在选手姓名栏）。证书设计（背景与文本框位置）为<b>赛事级</b>，在筹备阶段「⑥ 荣誉证书设计」维护。
+  集体/队列舞项目<b>按评分计名次，全部参赛队伍均可生成证书</b>——队员名单在报名时随队伍填报、编入后自动关联，此处自动带出并可逐队修改。</p>
 
 <div class="card">
   <b>① 选择证书设计</b>
@@ -17,7 +18,7 @@
 </div>
 
 <div class="card">
-  <b>② 获奖名单核对</b> <span class="muted">每行一个姓名（集体项目在此录入全部成员；生成时每位领证者的姓名自动排在开头）</span>
+  <b>② 获奖名单核对</b> <span class="muted">每行一个姓名（报名时填报的队员名单已自动带入；生成时每位领证者的姓名自动排在开头，可在此增改）</span>
   <div id="ranks"><div class="muted">加载中…</div></div>
 </div>
 

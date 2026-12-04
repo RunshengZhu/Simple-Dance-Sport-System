@@ -1576,15 +1576,22 @@ def _docx_split(doc):
 def _cert_members_auto(conn, ev, number):
     """自动名单：主报+搭档（去重保序）。归属规则与 _display_names 同：优先本项目行，
     无则取该背号任意报名行（分组场次 P01Z01 vs 报项 P01A/B/C；单人拆项同理）。
-    集体项目用 cert_members 覆盖。"""
+    R159 队列舞：team_members 表有队员名单时整队带出（编入时自动关联，无需手动录入）；
+    仍可用 cert_members 手动覆盖。"""
     rows = db.rows(conn.execute(
-        "SELECT name, unit, partner, partner_unit, project_code FROM competitors "
+        "SELECT id, name, unit, partner, partner_unit, project_code FROM competitors "
         "WHERE competition_id=? AND number=?", (ev["competition_id"], str(number))))
     if not rows:
         return [], []
     chosen = [r for r in rows if r["project_code"] == ev["project_code"]] or rows
     r0 = chosen[0]
-    names = list(dict.fromkeys([x.strip() for x in (r0["name"], r0["partner"]) if x and x.strip()]))
+    # R159 队列舞队员：编入时已逐人关联（competitor_id）——全部参赛舞者自动进证书名单
+    members = [r["name"] for r in db.rows(conn.execute(
+        "SELECT name FROM team_members WHERE competitor_id=? ORDER BY ord, id", (r0["id"],)))]
+    if members:
+        names = list(dict.fromkeys([x.strip() for x in (r0["name"], r0["partner"]) if x and x.strip()] + members))
+    else:
+        names = list(dict.fromkeys([x.strip() for x in (r0["name"], r0["partner"]) if x and x.strip()]))
     units = list(dict.fromkeys([x.strip() for x in (r0["unit"], r0["partner_unit"]) if x and x.strip()]))
     return names, units
 
@@ -5280,8 +5287,8 @@ async def api_register_submit(competition_id: int, request: Request = None):
             continue
         conn.execute(
             "INSERT INTO registrations(competition_id, mode, batch_id, unit, contact_name, contact_phone, "
-            "name, gender, unit_self, role, partner, partner_unit, partner_role, projects, note, submit_code) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "name, gender, unit_self, role, partner, partner_unit, partner_role, projects, note, submit_code, team_members) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (competition_id, mode, batch_id,
              unit or str(m.get("unit") or "").strip(), contact_name, contact_phone,
              name, gender, str(m.get("unit") or "").strip(),
@@ -5289,7 +5296,8 @@ async def api_register_submit(competition_id: int, request: Request = None):
              str(m.get("partner") or "").strip(),
              str(m.get("partner_unit") or "").strip(),
              str(m.get("partner_role") or "").strip()[:20],
-             ",".join(projs), note, submit_code))
+             ",".join(projs), note, submit_code,
+             json.dumps([str(x).strip() for x in (m.get("team_members") or []) if str(x).strip()], ensure_ascii=False)))
         ins += 1
         new_ins += 1
     if ins == 0:
@@ -5320,6 +5328,12 @@ async def api_register_submit(competition_id: int, request: Request = None):
         if no_unit:
             warnings.append("未填单位：%s——其名次将无法计入团体总分榜；如需计分请填写单位" %
                             "、".join(no_unit))
+    # R159 队列舞提醒：集体项目未填队员名单 → 证书需要事后手动录入成员
+    for m in members:
+        is_group = any(pform_by_code.get(x) == "group" for x in (m.get("projects") or []))
+        tm = [str(x).strip() for x in (m.get("team_members") or []) if str(x).strip()]
+        if is_group and not tm:
+            warnings.append("集体/队列舞项目未填队员名单——证书生成时需要事后手动录入成员，建议补填")
     touched = [r["id"] for r in db.rows(conn.execute(
         "SELECT id FROM registrations WHERE competition_id=? AND submit_code=?",
         (competition_id, final_code)))] + merged_ids
@@ -5980,11 +5994,19 @@ async def api_registrations_convert(competition_id: int, request: Request = None
                                     "reason": "项目 %s 与条目 #%d 重复，未重复编入" % (proj, grp[0]["id"])})
                     continue
                 seen_projs.add(proj)
-                conn.execute(
+                cur = conn.execute(
                     "INSERT INTO competitors(competition_id, number, project_code, name, unit, role, partner, partner_unit, partner_role) "
                     "VALUES(?,?,?,?,?,?,?,?,?)",
                     (competition_id, num, proj, r["name"], unit, r["role"],
                      r["partner"], r["partner_unit"], r["partner_role"]))
+                # R159 队列舞：队员名单随编入落到 team_members，逐人关联到该队伍（competitor 行）
+                try:
+                    tm = json.loads(r["team_members"] or "[]")
+                except (ValueError, TypeError):
+                    tm = []
+                for k, mname in enumerate([str(x).strip() for x in tm if str(x).strip()][:60]):
+                    conn.execute("INSERT INTO team_members(competition_id, competitor_id, name, ord) VALUES(?,?,?,?)",
+                                 (competition_id, cur.lastrowid, mname, k))
                 created += 1
         for r in grp:
             conn.execute("UPDATE registrations SET status='imported', reviewed_at=datetime('now','localtime') WHERE id=?",
@@ -6450,7 +6472,8 @@ def _clean_round_words(name):
 _COMBO_DANCES = {"A三项": ["平四", "慢三", "交谊舞伦巴"], "B两项": ["平四", "交谊舞伦巴"]}
 _DANCE_KEYWORDS = ["维也纳华尔兹", "交谊舞伦巴", "华尔兹", "探戈", "狐步", "快步",
                    "恰恰", "伦巴", "牛仔", "桑巴", "斗牛",
-                   "平四", "慢三", "快三", "慢四", "吉特巴"]
+                   "平四", "慢三", "快三", "慢四", "吉特巴",
+                   "队列舞", "团体舞", "集体舞"]   # R159：集体项目舞种推断（此前回退华尔兹，评分页无法进入）
 
 # R147 舞种大类与集体/表演型识别（赛程编排维度）：
 # 拉丁/摩登/交谊舞互为不同大类——同类场次聚段编排，避免跨大类选手反复换装；

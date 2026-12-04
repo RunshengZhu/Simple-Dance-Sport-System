@@ -250,12 +250,18 @@ function addMember() {
     ? '<div><label>单位（选填）</label><input class="m-unit" placeholder="不填则用报名单位"></div>'
     : '<div><label>单位</label><input class="m-unit" placeholder="单位名称（选填）"></div>';
   d.innerHTML = '<div class="reg-grid">' +
-    '<div><label>姓名 *</label><input class="m-name" placeholder="选手姓名"></div>' +
+    '<div><label class="m-name-label">姓名 *</label><input class="m-name" placeholder="选手姓名"></div>' +
     '<div><label>性别 *</label><select class="m-gender"><option value="">请选择</option><option value="男">男</option><option value="女">女</option></select></div>' +
     (MODE === 'individual' ? unitHtml : '') +
     '<div><label class="m-partner-label">舞伴姓名 <span class="muted">（双人项目必填；单人/集体可留空）</span></label>' +
     '<input class="m-partner" placeholder="舞伴姓名（无则留空）"></div>' +
-    '</div><div class="pform-hint muted" style="display:none"></div><label class="muted">报名项目 *</label>';
+    '</div>' +
+    /* R159 队列舞：队伍名称 + 队员名单（勾选集体项目时显示） */
+    '<div class="team-box" style="display:none;border:1px dashed var(--line-strong,#ccc);border-radius:10px;padding:8px 10px;margin:8px 0">' +
+    '<label class="muted">队员名单 * <span class="muted">（每行一位舞者姓名，按上场顺序填写；用于成绩公示与荣誉证书）</span></label>' +
+    '<textarea class="m-team" rows="4" placeholder="队员一\n队员二\n队员三…"></textarea>' +
+    '</div>' +
+    '<div class="pform-hint muted" style="display:none"></div><label class="muted">报名项目 *</label>';
   var picker = projPicker(d._picked = [], function (picked) {
     var pforms = {};
     PROJECTS.forEach(function (p) { pforms[p.code] = p.pform; });
@@ -267,8 +273,15 @@ function addMember() {
     if (hint) {
       hint.style.display = (hasGroup || hasDouble) ? '' : 'none';
       hint.textContent = hasDouble ? '⚠️ 已勾选双人项目——舞伴姓名必填，编入时以选手背号与舞伴同行。' :
-        (hasGroup ? '已勾选集体项目——以队伍为单位报名（队名填姓名列），人数由单位统一报名管理。' : '');
+        (hasGroup ? '已勾选集体/队列舞项目——以队伍为单位报名（队名填姓名列），按评分计名次，全队均可获荣誉证书。' : '');
     }
+    var box = d.querySelector('.team-box');
+    var nl = d.querySelector('.m-name-label');
+    if (box) box.style.display = hasGroup ? '' : 'none';
+    if (nl) nl.textContent = hasGroup ? '队伍名称 *' : '姓名 *';
+    var mi = d.querySelector('.m-name');
+    if (mi && hasGroup) mi.placeholder = '队伍名称（如：校队列舞一队）';
+    else if (mi) mi.placeholder = '选手姓名';
   });
   d.appendChild(picker);
   var more = el('details', 'member-more');
@@ -335,6 +348,8 @@ document.getElementById('reg-submit').onclick = async function () {
       partner: row.querySelector('.m-partner').value.trim(),
       partner_unit: row.querySelector('.m-punit').value.trim(),
       partner_role: row.querySelector('.m-prole').value.trim(),
+      team_members: (row.querySelector('.m-team').value || '').split(/\n+/)
+        .map(function (x) { return x.trim(); }).filter(Boolean),
       projects: projs });
   });
   if (!okForm) { msg.className = 'err'; msg.textContent = '请补全成员姓名、性别、报名项目；双人项目还需舞伴姓名（集体项目填队伍名）'; return; }

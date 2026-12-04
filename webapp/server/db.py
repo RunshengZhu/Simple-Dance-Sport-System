@@ -233,6 +233,19 @@ def init_db():
             conn.execute("UPDATE projects SET pform='group' WHERE COALESCE(is_group,0)=1")  # 旧数据回填
         if "note" not in pj_cols:
             conn.execute("ALTER TABLE projects ADD COLUMN note TEXT DEFAULT ''")      # 面向报名者的项目说明
+    # R159 队列舞：报名条目带队员名单（JSON 数组）；编入后落到 team_members 表，
+    # 与 competitors 行（队伍）建立关联——证书/名单据此带出全部参赛舞者。
+    if "registrations" in {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+        reg_cols2 = {r[1] for r in conn.execute("PRAGMA table_info(registrations)")}
+        if "team_members" not in reg_cols2:
+            conn.execute("ALTER TABLE registrations ADD COLUMN team_members TEXT DEFAULT ''")
+    if "competitors" in {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+        conn.execute("""CREATE TABLE IF NOT EXISTS team_members(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            competition_id INTEGER NOT NULL,
+            competitor_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            ord INTEGER DEFAULT 0)""")
     # R71 组合语义：搭档姓名（展示列）。背番号仍一人一号（双人项目以男选手号为准，
     # 女伴名挂搭档列；单人项目留空）——计分/检录/晋级/唯一键全部不动。
     comp_cols = {r[1] for r in conn.execute("PRAGMA table_info(competitors)")}
