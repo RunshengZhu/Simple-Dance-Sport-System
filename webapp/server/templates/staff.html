@@ -545,10 +545,11 @@ if (CID) connectSSE('/api/events/' + CID + '/stream', {
   /* 重连快照：离线期间错过的一次性事件用全量对账补齐（静默） */
   state_sync: function () { reconcileAll(); }
 }, null, 0);
-/* R160a 兜底：SSE「已连接但事件静默丢失」（现场网关超时/代理缓冲）时绿点会骗人——
-   无条件低频对账保证别处的算分/发布/检录最终一定出现在本页（内容没变则零重排）。 */
+/* R160a 兜底：SSE「已连接但事件静默丢失」（现场网关超时/代理缓冲/无头或后台的
+   hidden 挂起）时绿点会骗人——无条件低频对账保证别处的算分/发布/检录最终一定出现在
+   本页（内容没变则零重排）。刻意不做 document.hidden 短路：检录台锁屏/切走后回来
+   依然要拿到最新检录数与成绩；真实移动端的后台节流由浏览器自行处理。 */
 setInterval(function () {
-  if (document.hidden) return;
   var ae = document.activeElement;
   if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) return;
   reconcileAll();

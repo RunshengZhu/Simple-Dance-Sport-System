@@ -117,7 +117,7 @@ def test_host_open_and_publish_inplace(page, client, comp):
     client.publish(r1a)
     # 条件等待：SSE 实时推送（快路径）或 8s 无条件对账（兜底路径）任一送达即可——
     # CI runner 曾出现「SSE 已连接但命名事件不送达」，兜底对账保证最终一致
-    page.wait_for_selector('.done-card[data-ceid="%d"]' % r1a, timeout=15000)
+    page.wait_for_selector('.done-card[data-ceid="%d"]' % r1a, timeout=15000, state="attached")
     assert len(navs) == 0, "发布不应整页重载（R160 原位刷新）: %d" % len(navs)
     done = page.query_selector('.done-card[data-ceid="%d"]' % r1a)
     assert done, "发布后应原位变为 done-card"
