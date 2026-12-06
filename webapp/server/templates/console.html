@@ -66,7 +66,7 @@
 <p class="lifecycle-bar">
   <button class="btn secondary" onclick="closeEvent()">关闭评分</button>
   <button class="btn danger" onclick="returnScores()">退回评分</button>
-  {% if next_ev %}<a class="btn secondary" href="/events/{{ comp.id }}/console/{{ next_ev.id }}">下一场 → {{ next_ev.code }}</a>{% endif %}
+  {% if next_ev %}<a class="btn secondary" href="/events/{{ comp.id }}/console/{{ next_ev.id }}" title="{{ next_ev.code }}">下一场 → {{ next_ev.name }}</a>{% endif %}
 </p>
 {% endif %}
 

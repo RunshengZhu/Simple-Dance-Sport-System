@@ -32,7 +32,25 @@ function esc(s) { var d = document.createElement('div'); d.textContent = s == nu
 function setSection(id) {
   sections.forEach(function (x) { document.getElementById(x).classList.remove('active'); });
   document.getElementById(id).classList.add('active');
+  fitStage();
 }
+
+/* R160 自适应：成绩行数不定（决赛 6 行 ~ Mark 预赛 24+ 行），渲染后整体缩放到一屏放得下，
+   标题不再被顶出屏幕（此前 16 人 Mark 场前 1 后 5 不可见）。body.screen 定高裁切，
+   所以量 section 自身的溢出而不是 documentElement。 */
+function fitStage() {
+  var sec = document.querySelector('.screen-section.active');
+  if (!sec || typeof sec.style.zoom === 'undefined') return;
+  sec.style.zoom = '';
+  var tries = 0;
+  while ((sec.scrollHeight > sec.clientHeight + 4 || sec.scrollWidth > sec.clientWidth + 4) && tries < 10) {
+    var z = (parseFloat(getComputedStyle(sec).zoom) || 1) - 0.08;
+    if (z <= 0.38) break;
+    sec.style.zoom = z.toFixed(2);
+    tries++;
+  }
+}
+window.addEventListener('resize', fitStage);
 
 function renderScoring() {
   var list = stateData.scoring_now || [];
@@ -69,7 +87,8 @@ function renderResults() {
     }).join('');
   } else {
     head = '<tr><th>名次</th><th>背号</th><th>选手 / 队伍</th><th>总分</th></tr>';
-    rows = (p.results || []).slice(0, 8).map(function (r) {
+    /* R160：与 Mark 预赛统一口径——全行渲染，超屏由 fitStage() 缩放适配（此前静默截断前 8 名） */
+    rows = (p.results || []).map(function (r) {
       return '<tr' + (String(r.rank) === '1' ? ' class="rank-1"' : '') + '><td>' + esc(r.rank) + '</td><td>' + esc(r.competitor_number) + '</td><td>' +
         esc(r.competitor_name || '') + '</td><td>' + esc(r.total_score) + '</td></tr>';
     }).join('');
@@ -88,7 +107,7 @@ function renderStandings() {
   var rank = 0, prev = null;
   document.getElementById('standings-list').innerHTML = list.length
     ? '<table><tr><th>名次</th><th>单位</th><th>总分</th><th>各项目</th></tr>' +
-      list.slice(0, 8).map(function (s, i) {
+      list.map(function (s, i) {
         if (prev === null || s.total !== prev) rank = i + 1;
         prev = s.total;
         var per = Object.keys(s.per_project || {}).map(function (k) { return esc(PN[k] || k) + '=' + esc(s.per_project[k]); }).join(' ');
@@ -130,11 +149,12 @@ async function refresh() {
     }
   } catch (e) { /* 网络异常：静默保留旧数据 */ }
   applyForcedOrRotate();
+  fitStage();
 }
 
 // 轮播定时（8s）：auto=切换下一节；强制成绩公告=切换下一场次；其余强制=锁定不动
 setInterval(function () {
-  if (forcedMode === 'results') { resIdx += 1; renderResults(); return; }
+  if (forcedMode === 'results') { resIdx += 1; renderResults(); if (forcedMode === 'results') setSection('sec-results'); return; }
   if (forcedMode !== 'auto') return;
   resIdx += 1;
   rotate();

@@ -1261,6 +1261,7 @@ async def judge_sheet_page(request: Request, ceid: int, dance: str):
     ev_dances = dances_of(ceid)
     my_status = {d["dance"]: d["submitted"] for d in _judge_sheet_status(ceid, s["judge_code"])}
     dance_nav = [{"name": d, "submitted": my_status.get(d, False), "cur": d == dance} for d in ev_dances]
+    cur_submitted = next((d["submitted"] for d in dance_nav if d["cur"]), False)
     prev_ev = _nav(all_evs[idx - 1]) if idx and idx > 0 else None
     next_ev = _nav(all_evs[idx + 1]) if idx is not None and idx + 1 < len(all_evs) else None
     # R112f 正在评分场次直达（非本场时导航栏显示）
@@ -1295,6 +1296,7 @@ async def judge_sheet_page(request: Request, ceid: int, dance: str):
         "run_label": _run_label(ev),
         "judge_disabled": judge_disabled, "scoring_nav": scoring_nav,
         "trial": bool(comp.get("is_trial")), "dance_nav": dance_nav,
+        "cur_submitted": cur_submitted,
         "debug_judge": None,
     })
 
@@ -2982,15 +2984,31 @@ def _import_rows_impl(conn, competition_id, kind, header, data_rows):
                 no_partner[num] = nm
 
         # R88 第二遍：写入快照 + 项目名称 upsert + 移除库中不在快照内的旧报项（充分去重）
+        # R160 参赛形式推断：有搭档行=双人；全部为 T 编号=集体；名称含集体/队列/团体舞=集体；
+        # 其余=单人。只填补空缺（COALESCE 语义），不覆盖管理员手动设置。
+        proj_rows = {}
+        for key, v in snap.items():
+            if v["proj"]:
+                proj_rows.setdefault(v["proj"], []).append(v)
+        proj_form = {}
+        for pc, lst in proj_rows.items():
+            if any(v["pt"] for v in lst):
+                proj_form[pc] = "double"
+            elif all((v["num"] or " ").upper().startswith("T") for v in lst):
+                proj_form[pc] = "group"
+            else:
+                nm_all = "".join((v.get("pn") or "") for v in lst)
+                proj_form[pc] = "group" if any(k in nm_all for k in ("队列舞", "团体舞", "集体舞", "集体")) else "single"
         for key, v in snap.items():
             conn.execute(
                 "INSERT OR REPLACE INTO competitors(competition_id, number, project_code, name, partner, partner_unit, unit, role, partner_role) VALUES(?,?,?,?,?,?,?,?,?)",
                 (competition_id, v["num"], v["proj"], v["nm"], v["pt"], v["pu"], v["unit"], v["rl"], v["prl"]))
             pn_c = _clean_round_words(v.get("pn") or "")
             if pn_c and v["proj"]:
-                conn.execute("INSERT INTO projects(competition_id, code, name) VALUES(?,?,?) "
-                             "ON CONFLICT(competition_id, code) DO UPDATE SET name=excluded.name",
-                             (competition_id, v["proj"], pn_c))
+                conn.execute("INSERT INTO projects(competition_id, code, name, pform) VALUES(?,?,?,?) "
+                             "ON CONFLICT(competition_id, code) DO UPDATE SET name=excluded.name, "
+                             "pform=CASE WHEN COALESCE(projects.pform,'')='' THEN excluded.pform ELSE projects.pform END",
+                             (competition_id, v["proj"], pn_c, proj_form.get(v["proj"], "single")))
         existing = db.rows(conn.execute(
             "SELECT number, project_code FROM competitors WHERE competition_id=?", (competition_id,)))
         removed = []
@@ -4275,6 +4293,64 @@ async def import_sqlite(request: Request = None):
 
 
 # ---------------------------------------------- 检录/播报台（主持人 · 检录长/检录员）
+def _staff_event_item(conn, comp, ev, _pn=None, round_keys=None):
+    """R160 检录/主持台单场条目（页面渲染与 SSE 原位刷新 API 共用一份数据口径）。"""
+    cid = comp["id"]
+    if _pn is None:
+        _pn = _project_names(conn, cid)
+    if round_keys is None:
+        round_keys = {(r["project_code"], r["round"]) for r in db.rows(conn.execute(
+            "SELECT DISTINCT project_code, round FROM events WHERE competition_id=?", (cid,)))}
+
+    def _proj_label(code):
+        # R160：解析出的名称与代码相同（种子/导入只落了编号）时视为无名称——内部编号不上屏
+        nm = _pn.get(code)
+        if nm and nm != code:
+            return nm
+        m0 = re.match(r"^[A-Z]+\d+", code or "")
+        stem = _pn.get(m0.group(0)) if m0 else None
+        return stem if stem and stem != code else None
+
+    name_by_number = _display_names(conn, cid, ev["project_code"])
+    rows = db.rows(conn.execute(
+        "SELECT competitor_number, checked_in, checked_by FROM event_competitors "
+        "WHERE event_id=? ORDER BY CAST(competitor_number AS INTEGER), competitor_number",
+        (ev["id"],)))
+    roster = [{"number": r["competitor_number"], "checked": bool(r["checked_in"]),
+               "by": r["checked_by"] or "",
+               "name": (name_by_number.get(r["competitor_number"]) or "").strip()} for r in rows]
+    item = {"id": ev["id"], "code": ev["code"], "name": ev["name"],
+            "project": ev["project_code"], "project_name": _proj_label(ev["project_code"]),
+            "round": ev["round"], "status": ev["status"],
+            "scoring_type": ev["scoring_type"] if "scoring_type" in ev.keys() else "",
+            "is_mark": scoring_kind(ev) == "mark",
+            "announced": bool(ev["announced"]),
+            "run_seq": ev["run_seq"] if "run_seq" in ev.keys() else None,
+            "advancement_count": ev["advancement_count"] if "advancement_count" in ev.keys() else 0,
+            "roster": roster,
+            "checked_n": sum(1 for x in roster if x["checked"]),
+            "total": len(roster)}
+    if ev["status"] in ("calculated", "published"):
+        res = load_results(ev["id"])
+        over = (res or {}).get("overall_results", [])
+        item["results"] = over
+        item["names"] = name_by_number
+        item["is_done"] = True
+        item["is_final"] = (ev["project_code"], ev["round"] + 1) not in round_keys
+        item["adv"] = ev["advancement_count"] if "advancement_count" in ev.keys() else 0
+        # R160 折叠态摘要：不用展开就能看到本场看点（第 1 名 / 晋级人数）
+        if item["is_mark"] and not item["is_final"]:
+            n_adv = sum(1 for r in over if r.get("advancement_status"))
+            item["summary"] = ("晋级 %d / %d" % (n_adv, len(over))) if over else ""
+        elif over:
+            top = over[0]
+            item["summary"] = "第1名 " + (name_by_number.get(str(top["competitor_number"])) or ("—" if top.get("competitor_number") is None else str(top["competitor_number"])))
+        else:
+            item["summary"] = ""
+    item["competition_id"] = cid
+    return item
+
+
 @app.get("/staff", response_class=HTMLResponse)
 async def staff_page(request: Request):
     """主持台/检录台共用页：赛程 + 逐场检录 + 已完成场次成绩与播报标记。"""
@@ -4283,55 +4359,32 @@ async def staff_page(request: Request):
     comp = _current_competition(request)
     conn = db.get_db()
     items = []
-    name_by_number = {}
     if comp:
-        # R149 场次索引按项目分组：project_code(P01Z01)→项目名解析（精确→主干前缀→None）
         _pn = _project_names(conn, comp["id"])
-
-        def _proj_label(code):
-            if code in _pn:
-                return _pn[code]
-            m0 = re.match(r"^[A-Z]+\d+", code or "")
-            return _pn.get(m0.group(0)) if m0 else None
-
+        round_keys = {(r["project_code"], r["round"]) for r in db.rows(conn.execute(
+            "SELECT DISTINCT project_code, round FROM events WHERE competition_id=?", (comp["id"],)))}
         events = db.rows(conn.execute(
             "SELECT id,code,name,project_code,round,status,announced,advancement_count,run_seq,scoring_type FROM events "
             "WHERE competition_id=? ORDER BY COALESCE(run_seq, 9999), round, project_code, code",
             (comp["id"],)))
         for ev in events:
-            name_by_number = _display_names(conn, comp["id"], ev["project_code"])
-            rows = db.rows(conn.execute(
-                "SELECT competitor_number, checked_in, checked_by FROM event_competitors "
-                "WHERE event_id=? ORDER BY CAST(competitor_number AS INTEGER), competitor_number",
-                (ev["id"],)))
-            roster = [{"number": r["competitor_number"], "checked": bool(r["checked_in"]),
-                       "by": r["checked_by"] or "",
-                       "name": (name_by_number.get(r["competitor_number"]) or "").strip()} for r in rows]
-            item = {"id": ev["id"], "code": ev["code"], "name": ev["name"],
-                    "project": ev["project_code"], "project_name": _proj_label(ev["project_code"]),
-                    "round": ev["round"], "status": ev["status"],
-                    "scoring_type": ev["scoring_type"] if "scoring_type" in ev.keys() else "",
-                    "is_mark": scoring_kind(ev) == "mark",
-                    "announced": bool(ev["announced"]),
-                    "run_seq": ev["run_seq"] if "run_seq" in ev.keys() else None,
-                    "advancement_count": ev["advancement_count"] if "advancement_count" in ev.keys() else 0,
-                    "roster": roster,
-                    "checked_n": sum(1 for x in roster if x["checked"]),
-                    "total": len(roster)}
-            if ev["status"] in ("calculated", "published"):
-                res = load_results(ev["id"])
-                item["results"] = (res or {}).get("overall_results", [])
-                item["names"] = name_by_number
-                item["is_done"] = True
-                item["is_final"] = (ev["project_code"], ev["round"] + 1) not in {
-                    (r["project_code"], r["round"]) for r in db.rows(conn.execute(
-                        "SELECT DISTINCT project_code, round FROM events WHERE competition_id=?", (comp["id"],)))}
-                item["adv"] = ev["advancement_count"] if "advancement_count" in ev.keys() else 0
-            item["competition_id"] = comp["id"]
-            items.append(item)
+            items.append(_staff_event_item(conn, comp, ev, _pn=_pn, round_keys=round_keys))
     return templates.TemplateResponse(request, "staff.html", {
         "request": request, "comp": comp, "items": items, "role": s["role"],
         "who": who})
+
+
+@app.get("/api/events/{competition_id}/staff-events/{ceid}")
+async def api_staff_event_item(competition_id: int, ceid: int, request: Request = None):
+    """R160 单场条目快照（staff/host/admin）：检录台 SSE 原位刷新用——某场算完/发布时只替换
+    该场的卡片，不再整页重载（视口、筛选、展开状态全部保持）。"""
+    s = require_staff(request, competition_id)
+    comp = _comp_or_404(competition_id)
+    ev = _event_or_404(ceid)
+    if ev["competition_id"] != competition_id:
+        raise HTTPException(status_code=400, detail="场次不属于该赛事")
+    item = _staff_event_item(db.get_db(), comp, ev)
+    return {"item": item}
 
 
 @app.get("/api/competition-events/{ceid}/checkin")

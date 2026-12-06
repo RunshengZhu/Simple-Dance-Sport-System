@@ -24,6 +24,9 @@
     <a class="roster-tab" href="#entries-view" onclick="rbView('entries');return false">报项名单</a>
     <a class="roster-tab" href="#teams-view" onclick="rbView('teams');return false">单位与队伍</a>
   </span>
+  {# R160 名单搜索：大赛事数百条报项一屏铺开近两万像素，先搜后看 #}
+  <input id="roster-search" placeholder="搜背号 / 姓名 / 单位 / 项目" autocomplete="off" style="margin-top:8px;width:min(360px,100%)">
+  <span class="muted" id="roster-count"></span>
 </div>
 <div id="view-parts">
 {% for p in participants %}
@@ -145,4 +148,34 @@ function rbView(v) {
   items.forEach(function (a) { a.classList.toggle('active', a.getAttribute('href') === '#' + v + '-view'); });
 }
 if (location.hash === '#teams') rbView('teams');
+/* R160 名单搜索：行级过滤（背号/姓名/单位/搭档/项目名），空项目卡隐藏，计数提示 */
+(function () {
+  var inp = document.getElementById('roster-search');
+  if (!inp) return;
+  var countEl = document.getElementById('roster-count');
+  var t = null;
+  function filter() {
+    var kw = inp.value.trim().toLowerCase();
+    var shownRows = 0;
+    ['parts', 'entries', 'teams'].forEach(function (view) {
+      var box = document.getElementById('view-' + view);
+      if (!box) return;
+      box.querySelectorAll('.card').forEach(function (card) {
+        var head = (card.querySelector('h2') || {}).textContent || '';
+        var rows = card.querySelectorAll('table tr');
+        var visible = 0;
+        rows.forEach(function (tr, i) {
+          if (i === 0 && tr.querySelector('th')) return;   /* 表头行 */
+          var hit = !kw || (tr.textContent + ' ' + head).toLowerCase().indexOf(kw) >= 0;
+          tr.style.display = hit ? '' : 'none';
+          if (hit) visible++;
+        });
+        card.style.display = (kw && !visible && card.id !== 'judges') ? 'none' : '';
+        shownRows += visible;
+      });
+    });
+    if (countEl) countEl.textContent = kw ? ('匹配 ' + shownRows + ' 行') : '';
+  }
+  inp.addEventListener('input', function () { clearTimeout(t); t = setTimeout(filter, 200); });
+})();
 {% endblock %}

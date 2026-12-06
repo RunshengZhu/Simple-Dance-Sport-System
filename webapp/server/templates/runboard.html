@@ -41,7 +41,7 @@
     <iframe id="dbg-frame" src="about:blank" style="flex:1;border:0;width:100%;min-height:60vh"></iframe>
   </div>
 </div>
-{% set onb_key = "admin" %}{% include "_onboarding.html" %}
+{% set onb_key = "admin" %}{% set onb_no_fab = true %}{% include "_onboarding.html" %}
 {% endblock %}
 {% block scripts %}
 var CID = {{ comp.id }};

@@ -38,40 +38,34 @@
     分发/测试凭据可在赛事管理页点每行的<b>「口令表」</b>导出（CSV：角色/用户名/口令/免密直达链接，
     Excel 直接打开；链接点开即登录，等同口令，请勿外传；旧账号未留档口令的显示「未记录」，重置一次即留档）。</p>
 
-  <h3>第 2 步 · 赛事管理员：五步筹备向导</h3>
-  <p>组织者打开专属登录入口（角色已预选「赛事管理员」），填账号口令登录——登录后浏览器即绑定本赛事，自动进入筹备向导。
-    设项推荐用「<b>批量生成</b>」：组别 × 项目模板（名称含 {组别} 占位、舞种、参赛形式 单人/双人/集体）一次生成整批；
-    每个项目的舞种 / 类别 / 参赛形式 / 说明会成为报名页搜索与过滤的 tag。</p>
-  <img src="/static/manual/r150/a-comp-login.png" alt="赛事专属登录页（标注）" loading="lazy">
+  <h3>第 2 步 · 赛事管理员：筹备工作台六页</h3>
+  <p>组织者打开专属登录入口（角色已预选「赛事管理员」），填账号口令登录——登录后浏览器即绑定本赛事，
+    进入「筹备工作台」。页头常驻「第 N/6 页」与上一步/下一步，六页顺序如下；<b>设项推荐用「批量生成」</b>：
+    组别 × 项目模板（名称含 {组别} 占位、舞种、参赛形式 单人/双人/集体）一次生成整批；
+    每个项目的舞种 / 类别 / 参赛形式 / 说明会成为报名页搜索与过滤的 tag。
+    导入报名总表时系统会自动推断参赛形式（有搭档=双人、T 编号或名称含集体/队列/团体=集体、其余=单人）。</p>
+  <img src="/static/manual/r160/a-comp-login.png" alt="赛事专属登录页（标注）" loading="lazy">
   <p class="muted">① 角色已预选　② 账号、口令　③ 登录本赛事</p>
-  <p><b>向导 ① 确认赛事信息</b>——总管理员已填，核对即可，点「下一步」。</p>
-  <img src="/static/manual/r58/wiz1.png" alt="向导①赛事信息" loading="lazy">
-  <p><b>向导 ② 报项导入（报名总表）</b>——下载模板或「下载当前数据」→ 按唯一格式填好 → 上传即覆盖更新；
-    支持直接上传 Excel 报名总表（与系统导出同格式，含「跨单位搭档」工作表）。
-    列：项目编号,项目名称,背号,选手姓名,选手单位,搭档姓名,搭档单位。
-    背号口径：<b>一人一号</b>；双人项目以男选手背号为准，女伴填入同一行的「搭档姓名」列（不单独占号）；
-    女生参加单人项目时正常分配自己的背号；同一人跨多个组合（或同一男伴带不同女伴比不同项目），
-    按项目各填一行即可（背号可相同或不同）。团体总分口径：跨单位搭档得分对半计入双方单位。</p>
-  <img src="/static/manual/r58/wiz2.png" alt="向导②导入选手" loading="lazy">
-  <p><b>向导 ③ 导入裁判</b>——只需姓名（必填）+ 单位（可选），编号自动分配（J1…Jn）；建议 5 或 7 名（顺位法按多数票计算）。</p>
-  <img src="/static/manual/r58/wiz3.png" alt="向导③导入裁判" loading="lazy">
-  <p><b>向导 ④ 赛程编排</b>——到「赛程编排」两级导航的「项目管理」页：设置每场上限 / 决赛人数 /
-    晋级模式 / 分配策略 / 团体计分（标准、老带新半分、或不计入总分），「预览全部项目结构」确认后
-    「按配置生成全部项目赛程」。单项目可在覆盖表单独配置（团体计分列回显当前值）。
-    已有秩序册编排的，直接在「导入」页用<b>「场次总表导入」</b>整份替换（含每场选手名单，同项目同轮
-    多场自动 A/B/C 场标）。生成后在「赛程编排」页逐场调整舞种与出场顺序；
-    「<b>比赛顺序</b>」面板按<b>防连场、同大类（拉丁/摩登/交谊舞）集中、集体舞相邻、表演型（队列舞）压轴</b>
-    多个维度给出建议顺序，一键应用或手动微调。</p>
-  <img src="/static/manual/r150/a-runorder.png" alt="比赛顺序多维编排（标注）" loading="lazy">
-  <img src="/static/manual/r109/p-schedule-projects.png" alt="项目管理页" loading="lazy">
-  <p class="muted">① 统一参数（含团体计分默认值）　② 单项目覆盖表（团体计分列）　③ 预览 / 生成</p>
-  <img src="/static/manual/r109/a-schedule-import.png" alt="场次总表导入" loading="lazy">
-  <p><b>向导 ⑤ 创建工作人员账号</b>——为检录台和主持台各建至少一个账号，创建后立即分发。</p>
-  <img src="/static/manual/r58/wiz5.png" alt="向导⑤工作人员" loading="lazy">
-  <p><b>向导 ⑥ 完成摘要</b>——核对选手/裁判/场次/账号总数；点「开场第一场」可直达控制台开赛，
-  或「完成向导」进入赛程编排页。</p>
-  <img src="/static/manual/r58/wiz6.png" alt="向导⑥完成摘要" loading="lazy">
-  <p class="muted">CSV 速查——报项（唯一格式，Excel 同列序）：<code>项目编号,项目名称,背号,选手姓名,选手身份,选手单位,搭档姓名,搭档身份,搭档单位</code>
+  <p><b>① 赛事信息</b>——总管理员已填，核对即可；筹备清单逐项勾选，全部就绪后可「标记筹备完成（不再提醒）」。</p>
+  <img src="/static/manual/r160/prep-1-info.png" alt="筹备工作台 · 赛事信息（标注）" loading="lazy">
+  <p><b>② 设项与报名</b>——批量生成项目 / 逐个编辑（形式、舞种、类别、说明），开放报名与限报规则；
+    报名提交后在本页「报名管理」审核、编入名单。</p>
+  <img src="/static/manual/r160/prep-2-reg.png" alt="设项与报名（标注）" loading="lazy">
+  <p><b>③ 参赛名单</b>——报名总表 CSV / Excel 导入（唯一格式，改号重传即可覆盖）；参赛名单 / 报项名单 /
+    单位与队伍三个视图切换，<b>顶栏搜索</b>可直接按背号 / 姓名 / 单位过滤。</p>
+  <img src="/static/manual/r160/prep-3-roster.png" alt="参赛名单（标注）" loading="lazy">
+  <p><b>④ 赛程编排</b>——「项目管理」页设置每场上限 / 决赛人数 / 晋级模式 / 分配策略 / 团体计分后
+    「按配置生成全部项目赛程」；已有秩序册的直接在「导入」页用<b>「场次总表导入」</b>整份替换。
+    生成后在「赛程编排」页逐场调整舞种与出场顺序；「<b>比赛顺序</b>」面板按<b>防连场、同大类集中、
+    集体舞相邻、表演型（队列舞）压轴</b>给出建议顺序，一键应用或手动微调。</p>
+  <img src="/static/manual/r160/prep-4-schedule.png" alt="比赛顺序多维编排（标注）" loading="lazy">
+  <img src="/static/manual/r160/p-schedule-projects.png" alt="项目管理页" loading="lazy">
+  <img src="/static/manual/r160/a-schedule-import.png" alt="场次总表导入" loading="lazy">
+  <p><b>⑤ 工作人员与裁判</b>——为检录台和主持台各建至少一个账号，创建后立即分发；裁判免账号，直达链接分发。</p>
+  <img src="/static/manual/r160/prep-5-staff.png" alt="工作人员与裁判（标注）" loading="lazy">
+  <p><b>⑥ 荣誉证书设计</b>——上传背景、摆放文本框；比赛日在「展示与公开 → 荣誉证书」按名次生成 PDF。</p>
+  <img src="/static/manual/r160/prep-6-cert.png" alt="荣誉证书设计（标注）" loading="lazy">
+  <p class="muted">CSV 速查——报项（唯一格式，Excel 同列序）：<code>项目编号,项目名称,背番号,选手姓名,选手身份,选手单位,搭档姓名,搭档身份,搭档单位</code>
     （身份为扩展信息，紧跟对应姓名列，如 新生/老带新，老带新团体计分用；可整列留空）。
     一人多项目填多行，集体舞用 T 编号；导入页可「下载当前数据」改后回传覆盖；
     裁判：<code>姓名,单位（可选）</code>（编号自动分配）；赛程由报项自动生成，一般无需手填，
@@ -86,7 +80,7 @@
     每场：<b>开场</b>（主持人/管理员均可在检录主持台或总表操作）→ 检录台点名（名单芯片显示选手姓名）→
     裁判评分 → 收齐自动算分 → 行内<b>发布</b> → 主持台播报。
     详细操作见下方各角色章节。</p>
-  <img src="/static/manual/r150/a-runboard.png" alt="赛程执行总表" loading="lazy">
+  <img src="/static/manual/r160/a-runboard.png" alt="赛程执行总表" loading="lazy">
   <p class="muted">① 行卡状态与动作按钮（开场 / 检录 / 发布 / 撤回 / 播报 / 导出）　② 展开行：上场名单与
     裁判评分矩阵（正在评分场次自动展开）　③ 顶部「裁判启用」栏 / 一键发布全部 / 状态筛选 / 搜索</p>
 </div>
@@ -151,14 +145,14 @@
 <div class="step"><h3>结果中心：发布与晋级</h3>
   <p>收齐自动算分；待发布场次<b>置顶显示</b>，可逐场「发布」或点<b>「一键发布待发布场次（N）」</b>全部上大屏，均可撤回。预赛发布后会出现<b>「下一流程：晋级确认」</b>引导条，
   点击生成预案、勾选晋级者确认，名单自动蛇形回填到下一轮。</p>
-  <img src="/static/manual/r150/a-results-center.png" alt="结果中心" loading="lazy">
-  <img src="/static/manual/r150/a-results-publish.png" alt="发布操作（标注）" loading="lazy">
-  <img src="/static/manual/r150/a-advancement.png" alt="晋级确认（标注）" loading="lazy">
+  <img src="/static/manual/r160/a-results-center.png" alt="结果中心" loading="lazy">
+  <img src="/static/manual/r160/a-results-publish.png" alt="发布操作（标注）" loading="lazy">
+  <img src="/static/manual/r160/a-advancement.png" alt="晋级确认（标注）" loading="lazy">
 </div>
 <div class="step"><h3>团体总分与大屏控制</h3>
   <p>「团体总分」页核对单位积分（口径可选，仅计已发布场次）；「大屏控制」页可锁定现场大屏画面或恢复自动轮播。</p>
   <img src="/static/manual/r50/a11-team-standings.png" alt="团体总分" loading="lazy">
-  <img src="/static/manual/r150/a-screen-control.png" alt="大屏控制（标注）" loading="lazy">
+  <img src="/static/manual/r160/a-screen-control.png" alt="大屏控制（标注）" loading="lazy">
 </div>
 <div class="step"><h3>数据安全</h3>
   <p>所有评分改动都有追加式历史（旧值→新值+操作人）；退回评分/撤销检录等敏感操作全部记入「用户」页审计日志。
@@ -181,28 +175,44 @@
 <p class="muted">三种制式在赛程里按场次指定，裁判端会自动呈现对应的评分界面，无需裁判自己选择。</p>
 
 <h2 id="marshal">三、检录：确认到场</h2>
-<div class="step"><h3>打开检录台：先看「当前场次」</h3>
-  <p>检录台默认给出「<b>待检录</b>」视图（待办场次直接可见，已完成的收进「已完成」筛选），
-  页首「<b>当前场次条</b>」标出现在该盯哪一场（评分中优先），点「定位到场次」即闪烁跳转。</p>
-  <img src="/static/manual/r150/m-staff-landing.png" alt="检录台首屏（标注）" loading="lazy">
+<div class="step"><h3>打开检录台：吸顶工具条 + 场序轴</h3>
+  <p>检录台默认给出「<b>进行中</b>」视图（待办场次直接可见，已完成的收进「已完成」筛选，按钮带场数计数）。
+  <b>筛选 / 搜索 / 索引收在页首吸顶工具条</b>——滚到任何位置都能直接切换或跳转；
+  工具条下的「<b>场序轴</b>」一颗 chip 对应一场（红=评分中、绿=已发布），点即跳转，滚动时自动标注当前位。</p>
+  <img src="/static/manual/r160/m-staff-landing.png" alt="检录台首屏：吸顶工具条 + 场序轴（标注）" loading="lazy">
 </div>
 <div class="step"><h3>逐个背号确认到场</h3>
   <p>检录台按场序列出选手芯片（背号 + <b>姓名</b>）：<b>点一下变绿 = 到场</b>，再点取消；人多用「全部检录」。
   卡片实时显示「检录 N / M」与晋级名额；<b>正在评分的场次红色高亮 + ● 评分中</b>标记，一眼锁定。
-  场次很多时用「<b>场次索引</b>」按项目分组浏览（第N场 + 场次名称，不显示内部编号），点即跳转。
   晋级轮场次名单未生成时显示「前置轮次未完成」，上一轮晋级确认回填后自动出现。</p>
-  <img src="/static/manual/r150/m-checkin-chips.png" alt="检录台标注" loading="lazy">
-  <img src="/static/manual/r150/m-staff-landing.png" alt="检录台首屏：待检录视图 + 当前场次条（标注）" loading="lazy">
-  <p class="muted">裁判端同步：未检录背号在评分页灰显「🔒 未检录」。</p>
+  <img src="/static/manual/r160/m-checkin-chips.png" alt="检录台标注" loading="lazy">
+  <p class="muted">裁判端同步：未检录背号在评分页灰显「🔒 未检录」。
+  比赛节奏下别处开赛 / 算分 / 发布时，检录台<b>只原地更新那张场次卡</b>，不整页刷新——视口、筛选、搜索都不会被打断。</p>
+</div>
+<div class="step"><h3>场次多时：搜索与索引直达</h3>
+  <p>工具条搜索框<b>不隐藏场次</b>：输入场名 / 编号，匹配卡片描边高亮，出现「n/m 场匹配」导航（‹ › 逐个跳），
+  回车直接跳到匹配场次；<b>纯数字回车 = 场序直达</b>。点「<b>索引</b>」打开全屏场次索引（内置搜索，
+  第N场 + 名称 + 状态 + 检录进度），点任何条目必达——即使它被当前筛选隐藏，也会自动切换视图定位。</p>
+  <img src="/static/manual/r160/m-search-nav.png" alt="搜索高亮导航（标注）" loading="lazy">
+  <img src="/static/manual/r160/m-index-drawer.png" alt="场次索引（标注）" loading="lazy">
 </div>
 
-<h2 id="host">四、主持人：播报</h2>
+<h2 id="host">四、主持人：开赛与播报</h2>
+<div class="step"><h3>有成绩待播报时打开主持台</h3>
+  <p>存在未播报的已完成场次时，主持台默认直接落在「<b>已完成</b>」视图，待播报场次带金色描边。
+  每张已完成卡折叠态就有一行<b>摘要</b>（第 1 名是谁 / 晋级几人），不用展开就能瞄一眼。
+  待开始场次对主持人开放「<b>开赛</b>」按钮（检录完成后即可开启本场评分，无需找管理员）——
+  开赛后卡片<b>就地</b>变「● 评分中」，裁判端立即出现该场。</p>
+  <img src="/static/manual/r160/staff-host-home.png" alt="主持台：默认已完成视图 + 场序轴" loading="lazy">
+  <img src="/static/manual/r160/host-open.png" alt="待开始场次卡：开赛按钮 + 检录芯片（含姓名）" loading="lazy">
+</div>
 <div class="step"><h3>查看成绩公告并播报</h3>
-  <p>待开始场次对主持人开放「<b>开赛</b>」按钮（检录完成后即可开启本场评分，无需找管理员）。
-  已算完的场次点「查看成绩 ▾」原位展开公告——背号 / <b>选手姓名</b> / 总分 /
-  <b>晋级（或决赛「录取」）列</b>，宣读后点「标记已播报」打勾备忘。需要纸质稿点「下载本场成绩单」。
-  Mark 制预赛公示口径为「<b>Mark数 + 晋级</b>」（票数并列不是名次，不显示名次列）。</p>
-  <img src="/static/manual/r150/m-done-mark.png" alt="成绩公告展开（标注）" loading="lazy">
+  <p>点「查看成绩 ▾」原位展开公告——背号 / <b>选手姓名</b> / 总分 /
+  <b>晋级（或决赛「录取」）列</b>，宣读后点「<b>标记已播报</b>」打勾备忘（金色描边随之消失）；
+  多场成绩可同时展开对照。需要纸质稿点「下载本场成绩单」。
+  Mark 制预赛公示口径为「<b>Mark数 + 晋级</b>」（票数并列不是名次，不显示名次列）。
+  别处算分 / 发布时，主持人手里的页面<b>只原地更新那张卡</b>，不打断播报。</p>
+  <img src="/static/manual/r160/m-done-mark.png" alt="成绩公告展开（标注，主持人视角）" loading="lazy">
 </div>
 
 <h2 id="judge">五、裁判：三步完成评分</h2>
@@ -211,7 +221,7 @@
   打分过程中页面自动暂存——锁屏/误刷新/断网后重新打开会恢复，提交成功才清空。</div>
 <div class="step"><h3>第 1 步 · 打开专属链接</h3>
   <p>赛前领取直达链接（形如 <code>/login?role=judge&amp;judge=J1</code>），打开即自动定位到本赛事，建议存为书签。</p>
-  <img src="/static/manual/r150/j-login.png" alt="裁判直达登录（标注）" loading="lazy">
+  <img src="/static/manual/r160/j-login.png" alt="裁判直达登录（标注）" loading="lazy">
 </div>
 <div class="step"><h3>第 2 步 · 一键进入正在评分的场次</h3>
   <p>工作台默认只显示「<b>待评 / 进行中</b>」的场次（已完成几十场不再把当前工作淹没，「全部」一键切回），
@@ -219,18 +229,20 @@
   在主持人开赛后立即出现——点按钮<b>直达该场你还没打完的舞种</b>，不用自己找。评分页顶部有
   「← 上一场 / 下一场 →」导航与「● 正在评分」按钮随时切换；<b>底部提交按钮常驻</b>不随滚动消失；
   手机上首屏即可见打分格。</p>
-  <img src="/static/manual/r150/j-workbench.png" alt="裁判工作台（标注）" loading="lazy">
+  <img src="/static/manual/r160/j-workbench.png" alt="裁判工作台（标注）" loading="lazy">
 </div>
 <div class="step"><h3>第 3 步 · 按制式打分并提交</h3>
   <p><b>顺位法</b>——两种习惯任选：<b>顺序点选</b>按名次依次点选手；<b>直接指定</b>先点选手再点下方名次键盘。</p>
-  <img src="/static/manual/r150/j-skating.png" alt="顺位法双模式（标注）" loading="lazy">
+  <img src="/static/manual/r160/j-skating.png" alt="顺位法双模式（标注）" loading="lazy">
   <p><b>Mark 制</b>——打开评分页<b>默认全空</b>，快捷按钮「全选 / 清空」一键调整；点击选手行给 Mark（再点取消），
     通常勾选人数 = 晋级名额。提交键在勾选数不足晋级名额时<b>自动置灰</b>（旁注还差几人），补满即可提交。
     每场由管理员在总表「裁判启用」栏控制上场裁判——被停用会看到「已被禁用评分」提示（本场只读）。</p>
-  <img src="/static/manual/r150/j-mark.png" alt="Mark 制评分页（标注）" loading="lazy">
+  <img src="/static/manual/r160/j-mark.png" alt="Mark 制评分页（标注）" loading="lazy">
   <p><b>评分制</b>——点输入框给 0~10 分。</p>
-  <img src="/static/manual/r150/j-score.png" alt="评分制评分（标注）" loading="lazy">
-  <p class="muted">评分页右上角「<b>? 规则</b>」随时点开查看当前制式打分要点；
+  <img src="/static/manual/r160/j-score.png" alt="评分制评分（标注）" loading="lazy">
+  <p class="muted">已提交的舞种在评分页标题处有「<b>已提交 ✓</b>」标记，刷新后也不会看不出交没交；
+  顺位法已排背号右上角<b>显示名次角标</b>，提交前可核对；触屏设备默认「顺序点选」（选择会被记住）。
+  评分页右上角「<b>? 规则</b>」随时点开查看当前制式打分要点；
   提交成功后按钮翻转为「<b>本舞种已提交 ✓</b>」，多舞种场次自动出现「<b>下一舞种 →</b>」引导，
   单舞种场次给出「返回待评场次」——照着走就不会漏交。提交后场次未关闭可修改重交；
   最后一名裁判提交完，名次自动产生（开「自动发布」则直接上大屏）。</p>
@@ -248,8 +260,8 @@
   公开赛程按场序显示每场状态（评分中场次红底高亮）；公开成绩看已发布名次（选手姓名 +
   <b>晋级 / 录取列</b>——非决赛显示「✓ 晋级 / 未晋级」，Mark 制预赛显「Mark数 + 晋级」，
   决赛显示「✓ 录取 / 不计名次」）；团体总分实时更新（仅计已发布场次）。</p>
-  <img src="/static/manual/r150/p-home.png" alt="赛事主页状态条与查询（标注）" loading="lazy">
-  <img src="/static/manual/r150/p-results.png" alt="公开成绩与查询（标注）" loading="lazy">
+  <img src="/static/manual/r160/p-home.png" alt="赛事主页状态条与查询（标注）" loading="lazy">
+  <img src="/static/manual/r160/p-results.png" alt="公开成绩与查询（标注）" loading="lazy">
   <img src="/static/manual/r50/p-lookup.png" alt="背号查询（标注）" loading="lazy">
   <img src="/static/manual/r50/p3-public-standings.png" alt="团体总分榜" loading="lazy">
 </div>
@@ -259,8 +271,8 @@
   <p>自动轮播：欢迎页 → 评分进行中 → 成绩公告（逐场）→ 团体总分榜；有内容才轮播，
   <b>新成绩发布后立即切到该场</b>。Mark 制预赛整场全行展示并带「晋级」列（晋级名单口径）。
   管理员在「大屏控制」可强制锁定某一画面；「成绩公告」模式下还可<b>锁定单场成绩</b>（颁奖/重播场景），
-  变更即时推送。按 1080p 设计，无滚动条。</p>
-  <img src="/static/manual/r150/s-screen-results.png" alt="大屏成绩公告" loading="lazy">
+  变更即时推送。按 1080p 设计，无滚动条；成绩行数多时<b>自动缩放适配一屏</b>（决赛 6 行到 24+ 行预赛都完整可见）。</p>
+  <img src="/static/manual/r160/s-screen-results.png" alt="大屏成绩公告" loading="lazy">
 </div>
 
 <h2 id="print">八、打印员：公示表与证书</h2>
@@ -268,7 +280,7 @@
   <p>「公示打印台」把全部场次收进一张紧凑表：勾选已发布场次，点「<b>🖨 合并打印所选结果表</b>」
   一次打出多场公示表（非决赛=晋级结果表，决赛=名次表），少跑多趟；「只选未打印证书的场次」一键勾出欠账。
   需要荣誉证书的场次（顺位法/评分制）每行另有「🏅 证书」入口，按管理员设计好的证书版式生成 PDF。</p>
-  <img src="/static/manual/r150/a-print-desk.png" alt="公示打印台（标注）" loading="lazy">
+  <img src="/static/manual/r160/a-print-desk.png" alt="公示打印台（标注）" loading="lazy">
 </div>
 
 <div class="card">
@@ -277,7 +289,10 @@
   数据安全：评分全程留痕、敏感操作审计、全量导出/原子恢复、每日自动备份（见 docs/DEPLOY.md）。</p>
 </div>
 
-<p class="muted" style="margin-top:2rem">使用说明 v7.0 · 2026-11-28 · 赛事评分系统 ·
+<p class="muted" style="margin-top:2rem">使用说明 v7.1 · 2026-12-06 · 赛事评分系统 ·
+检录/主持台吸顶工具条与场序轴、搜索高亮导航、索引必达、结构事件原位刷新（视口不丢）、
+已完成场折叠摘要与多场同展 · 裁判顺位名次角标与已提交标记 ·
+筹备工作台六页（向导下线）· 导入自动推断参赛形式 · 大屏按行数自适应 ·
 两级导航（筹备工作台 / 比赛控制 / 展示与公开）· 赛程执行总表（裁判启用栏折叠、一键发布带数量、
 晋级已回填标记、正在评分场次自动展开）· 检录台当前场次条 + 项目分组场次索引 ·
 裁判工作台待评过滤、提交后下一舞种引导、手机首屏直达打分格 ·

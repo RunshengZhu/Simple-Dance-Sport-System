@@ -67,8 +67,10 @@ def test_public_home_and_lookup(page, comp):
 
     # 状态条（已收官态）+ 分区锚点
     assert page.is_visible(".home-status"), "公众首页应有赛事状态条"
-    chips = page.eval_on_selector_all(".anchor-bar .anchor-chip", "els => els.map(e => e.textContent)")
-    assert "赛程" in chips and "成绩公告" in chips and "团体总分" in chips, "分区锚点应齐备: %s" % chips
+    # R160：分区锚点条已并入页头导航（原锚点 chip 触控目标过小、与页头导航目的地重复）
+    nav_links = page.eval_on_selector_all("header nav a", "els => els.map(e => e.textContent.trim())")
+    assert "赛程" in nav_links and "成绩" in nav_links and "团体总分" in nav_links, \
+        "页头导航应覆盖分区入口: %s" % nav_links
     assert not page.query_selector(".ev-code"), "公众赛程表不得显示内部编号"
 
     # 赛程行点击展开成绩

@@ -31,7 +31,7 @@
 {% if debug_judge %}<p class="warn" style="padding:8px 12px;border-radius:10px">🐞 调试代打模式：以裁判 <b>{{ debug_judge }}</b> 身份写入评分（提交走调试接口）。</p>{% endif %}
 {# R149 首屏压缩：标题一行 + 关键参数并入 meta 行，规则说明折叠进「?」（原六层首屏只留两行） #}
 <div class="js-head">
-  <h1>{{ dance }} <span class="quota-badge {% if is_mark %}q-mark{% elif is_skating %}q-skate{% else %}q-score{% endif %}">
+  <h1>{{ dance }}{% if cur_submitted %} <span class="tag ok" title="本舞种已提交，可修改后重新提交">已提交 ✓</span>{% endif %} <span class="quota-badge {% if is_mark %}q-mark{% elif is_skating %}q-skate{% else %}q-score{% endif %}">
     {% if is_mark %}晋级名额 <b>{{ ev.advancement_count or "按现场通知" }}</b>
     {% elif is_skating %}{% if ev.advancement_count %}前 <b>{{ ev.advancement_count }}</b> 晋级 · {% endif %}顺位 <b>1~{{ n }}</b>
     {% else %}评分 <b>0~10</b>{% endif %}
@@ -53,10 +53,10 @@
     </ul>
     {% elif is_skating %}
     <ul>
-      <li><b>拖拽（默认）</b>：把左侧背号拖到右侧名次槽（1=最好）；也支持两次点选——先点背号再点槽位</li>
-      <li><b>顺序点选</b>：按名次依次点背号，自动放入下一个空槽</li>
+      <li><b>拖拽 / 两击指定</b>：把背号拖到名次槽（1=最好）；或点背号再点槽位</li>
+      <li><b>顺序点选</b>：按名次依次点背号，自动放入下一个空槽（触屏默认）</li>
       <li>点已排名的背号 = 取消；点已占用的槽位 = 取消；「重置」清空全部</li>
-      <li>评分方式可随时切换，选择后<b>后续场次自动保持</b></li>
+      <li>评分方式可随时切换，选择后<b>后续场次自动保持</b>；已排背号右上角显示名次</li>
     </ul>
     {% else %}
     <ul>
@@ -96,7 +96,7 @@
 {% elif is_skating %}
 <div class="mode-toggle" id="skate-mode-bar">
   <span class="mt-label">评分方式：</span>
-  <button type="button" class="mt-btn" data-sm="drag">拖拽 / 两击指定（默认）</button>
+  <button type="button" class="mt-btn" data-sm="drag">拖拽 / 两击指定</button>
   <button type="button" class="mt-btn" data-sm="seq">顺序点选</button>
   <button type="button" class="btn small secondary" id="reset-all">重置</button>
   <span class="muted" id="mode-hint"></span>
@@ -107,6 +107,7 @@
     {% set ok = num in checked %}
     <div class="rank-row rank-cell {{ '' if ok else 'off' }}" data-num="{{ num }}">
       <span class="row-num">{{ num }}</span>
+      <span class="rank-badge"></span>
       <input type="hidden" class="val" data-num="{{ num }}" {% if not ok %}disabled{% endif %} value="{{ rows.get(num) and rows[num]["placement"] if rows.get(num) and rows[num]["placement"] else "" }}">
     </div>
     {% endfor %}
@@ -144,7 +145,7 @@
 </div>
 {% if not debug_judge %}<p class="muted">提交后如场次未关闭可再次修改提交。</p>{% endif %}
 </div>
-{% if not debug_judge %}{% set onb_key = "judge" %}{% include "_onboarding.html" %}{% endif %}
+{% if not debug_judge %}{% set onb_key = "judge" %}{% set onb_no_fab = true %}{% include "_onboarding.html" %}{% endif %}
 {% endblock %}
 {% block scripts %}
 var CEID = {{ ev.id }}, DANCE = {{ dance|tojson }}, SKATING = {{ is_skating|tojson }}, SCORE = {{ is_score|tojson }}, N = {{ n }}, CHECKED = {{ checked|length }};
@@ -239,6 +240,9 @@ if (SKATING) {
       var v = getV(row);
       row.classList.toggle('assigned', v !== '');
       row.classList.toggle('selected', SKATE_MODE === 'drag' && selected === row.dataset.num);
+      /* R160：格子右上角显示名次序号——顺序点选模式下裁判提交前能核对谁排第几 */
+      var badge = row.querySelector('.rank-badge');
+      if (badge) badge.textContent = v !== '' ? v : '';
     });
     Array.prototype.forEach.call(slotsBox.children, function (slot) {
       var owner = rankOwner(parseInt(slot.dataset.r, 10));

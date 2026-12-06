@@ -13,27 +13,31 @@
 </div>
 {% if not comp %}<div class="card"><p class="muted">暂无激活赛事。</p></div>{% endif %}
 
+{# R160 吸顶工具条：筛选 + 搜索 + 索引 + 场序轴收进一张卡，滚到任何位置都能直接跳转；
+   R149 的「当前场次条」已由场序轴取代（轴上红色 chip 即评分中场） #}
 <div class="card st-filter">
-  <h2>场次筛选</h2>
-  <div class="status-filter">
-    <button class="sf-btn active" data-f="all">全部</button>
-    <button class="sf-btn" data-f="need">进行中</button>
-    <button class="sf-btn" data-f="done">已完成</button>
+  <div class="st-toolbar">
+    <div class="status-filter">
+      <button class="sf-btn active" data-f="all">全部 <span class="sf-n"></span></button>
+      <button class="sf-btn" data-f="need">进行中 <span class="sf-n"></span></button>
+      <button class="sf-btn" data-f="done">已完成 <span class="sf-n"></span></button>
+    </div>
+    <input id="staff-search" placeholder="搜场名/编号，回车跳转" autocomplete="off" enterkeyhint="search">
+    <button class="btn secondary" id="scene-index-btn" aria-expanded="false" aria-haspopup="dialog">索引</button>
   </div>
-  {# R157 手机端：搜索/索引折进「更多」，当前场次条直接露出——首屏即可操作 #}
-  <details class="st-filter-more" open>
-    <summary>🔍 搜索 / 场次索引</summary>
-    <input id="staff-search" placeholder="搜场次编号/名称" title="输入后回车定位首个匹配" style="margin-top:4px">
-    <button class="btn secondary" id="scene-index-btn" aria-expanded="false" aria-haspopup="dialog" style="margin-top:6px">场次索引</button>
-  </details>
-  {# R149 当前场次条：检录/主持台打开即见「现在该处理哪一场」，不必在 40+ 张卡里翻找 #}
-  <div id="st-now" style="display:none;margin-top:10px"></div>
+  <div id="search-nav" hidden>
+    <span id="sn-pos" class="muted"></span>
+    <button type="button" class="btn small secondary" id="sn-prev" title="上一个匹配">‹</button>
+    <button type="button" class="btn small secondary" id="sn-next" title="下一个匹配">›</button>
+    <button type="button" class="btn small secondary" id="sn-clear">清除</button>
+  </div>
+  <div id="seq-axis" aria-label="场序快跳"></div>
 </div>
 
-<h2>场次流程 <span class="muted">开场 → 检录 → 评分 → 成绩/播报</span></h2>
+<h2 class="st-flow">场次流程 <span class="muted">开场 → 检录 → 评分 → 成绩/播报</span></h2>
 {% for ev in items %}
 {% if ev.is_done %}
-<div class="card st-event done-card" data-ceid="{{ ev.id }}" data-code="{{ ev.code }}" data-name="{{ ev.name }}" data-status="{{ ev.status }}" data-seq="{{ ev.run_seq or '' }}" data-project="{{ ev.project }}" data-pname="{{ ev.project_name or '' }}">
+<div class="card st-event done-card{{ ' ann-due' if role == 'host' and not ev.announced }}" data-ceid="{{ ev.id }}" data-code="{{ ev.code }}" data-name="{{ ev.name }}" data-status="{{ ev.status }}" data-seq="{{ ev.run_seq or '' }}" data-project="{{ ev.project }}" data-pname="{{ ev.project_name or '' }}">
   <div class="done-head">
     <h3><span class="st-seq">{{ ev.run_seq or "—" }}</span>{{ ev.name }}
       <span class="ev-code muted">{{ ev.code }}</span>
@@ -47,6 +51,8 @@
       <button type="button" class="btn toggle-done" data-ceid="{{ ev.id }}" aria-expanded="false">查看成绩 ▾</button>
     </div>
   </div>
+  {# R160 折叠态摘要：不展开就能看到本场看点（第 1 名 / 晋级人数） #}
+  {% if ev.summary %}<div class="done-sum muted">{{ ev.summary }}</div>{% endif %}
   <div class="done-body" id="done-body-{{ ev.id }}">
     <div>
     {% if ev.results %}
@@ -60,8 +66,8 @@
 <div class="card st-event{{ ' scoring-now' if ev.status == 'scoring' }}" data-ceid="{{ ev.id }}" data-code="{{ ev.code }}" data-name="{{ ev.name }}" data-status="{{ ev.status }}" data-need="{{ 1 if ev.checked_n < ev.total else 0 }}" data-seq="{{ ev.run_seq or '' }}" data-project="{{ ev.project }}" data-pname="{{ ev.project_name or '' }}">
   <h3><span class="st-seq">{{ ev.run_seq or "—" }}</span>{{ ev.name }}
     <span class="ev-code muted">{{ ev.code }}</span>
-    <span class="tag {{ 'warn' if ev.status == 'scoring' else 'gray' }}">{{ '● 评分中' if ev.status == 'scoring' else '待开始' }}</span>
-    <span class="muted">{{ ev.project }} 第{{ ev.round }}轮</span>
+    <span class="tag {{ 'warn' if ev.status == 'scoring' else 'gray' }} st-status">{{ '● 评分中' if ev.status == 'scoring' else '待开始' }}</span>
+    <span class="muted">{% if ev.project_name %}{{ ev.project_name }} · {% endif %}第{{ ev.round }}轮</span>
     <span class="tag" id="prog-{{ ev.id }}">检录 {{ ev.checked_n }} / {{ ev.total }}</span>
     {% if ev.advancement_count %}<span class="tag ok">晋级 {{ ev.advancement_count }}</span>{% endif %}
   </h3>
@@ -93,7 +99,28 @@
 {% endblock %}
 {% block scripts %}
 var CID = {{ comp.id if comp else 0 }};
-/* R112f 主持人/管理员开赛：以该场名单开启评分 */
+var ROLE = {{ role|tojson }};
+var mode = 'all', kw = '';
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+  return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+/* ---------- R160 UI 状态跨重载保持：筛选 / 搜索词 / 已展开的成绩卡 ---------- */
+var UIKEY = 'staffUI:' + CID + ':' + ROLE;
+function saveUIState() {
+  try {
+    var open = [];
+    document.querySelectorAll('.done-card .done-body.open').forEach(function (b) {
+      open.push(b.id.replace('done-body-', ''));
+    });
+    sessionStorage.setItem(UIKEY, JSON.stringify({m: mode, k: kw, x: open, t: Date.now()}));
+  } catch (e) {}
+}
+function loadUIState() {
+  try { return JSON.parse(sessionStorage.getItem(UIKEY) || 'null'); } catch (e) { return null; }
+}
+
+/* ---------- R112f/R160 主持人/管理员开赛：以该场名单开启评分，就地翻状态不重载 ---------- */
 document.querySelectorAll('[data-open]').forEach(function (b) {
   b.addEventListener('click', async function () {
     var ceid = b.dataset.open;
@@ -104,134 +131,198 @@ document.querySelectorAll('[data-open]').forEach(function (b) {
     try {
       await api('POST', '/api/competition-events/' + ceid + '/open', {roster: nums, reset: false});
       toast('已开赛', 'ok');
-      setTimeout(function () { location.reload(); }, 600);
+      paintOpened(ceid);   /* 就地变为「● 评分中」，视口不动 */
+      saveUIState();
     } catch (e) { b.disabled = false; toast(e.message, 'err'); }
   });
 });
-/* ---------- 场次筛选 + 搜索定位（首个匹配滚入视口并高亮） + R149 当前场次条 ---------- */
-(function () {
-  var chips = document.querySelectorAll('.status-filter .sf-btn');
-  var search = document.getElementById('staff-search');
-  var mode = 'all', kw = '', settleTimer = null;
-  function visibleCards() {
-    var out = [];
-    document.querySelectorAll('.st-event').forEach(function (card) {
-      var st = card.dataset.status;
-      var okMode = mode === 'all' ||
-        (mode === 'need' && (card.dataset.need === '1' || st === 'scoring')) ||
-        (mode === 'done' && (st === 'calculated' || st === 'published'));
-      var okKw = !kw || (card.dataset.code + ' ' + card.dataset.name).toLowerCase().indexOf(kw.toLowerCase()) >= 0;
-      var vis = okMode && okKw;
-      card.style.display = vis ? '' : 'none';
-      if (vis) out.push(card);
-    });
-    return out;
-  }
-  function apply() {
-    var shown = visibleCards().length;
-    var empty = document.getElementById('staff-empty');
-    if (empty) empty.style.display = shown ? 'none' : '';
-  }
-  function setMode(m) {
-    mode = m;
-    chips.forEach(function (x) { x.classList.toggle('active', x.dataset.f === m); });
-  }
-  /* R149 当前场次：评分中的场次优先；无则取首个待开始场次。打开页面即见现在该盯哪场。 */
-  function currentCard() {
-    return document.querySelector('.st-event[data-status="scoring"]') ||
-      document.querySelector('.st-event[data-status="pending"]');
-  }
-  function paintNow() {
-    var box = document.getElementById('st-now');
-    if (!box) return;
-    var cur = currentCard();
-    if (!cur) { box.style.display = 'none'; return; }
-    var seq = cur.dataset.seq;
-    var label = (seq ? '第' + seq + '场 ' : '') + cur.dataset.name;
-    var st = cur.dataset.status;
-    var prog = cur.querySelector('[id^="prog-"]');
-    box.style.display = '';
-    box.innerHTML =
-      '<div class="now-line"><span class="tag ' + (st === 'scoring' ? 'acc' : 'gray') + '">' +
-      (st === 'scoring' ? '● 评分中' : '下一场 · 待开始') + '</span>' +
-      '<b>' + esc(label) + '</b>' +
-      (prog ? '<span class="muted">' + esc(prog.textContent) + '</span>' : '') +
-      '<button type="button" class="btn small secondary" id="st-now-locate">定位到场次</button></div>';
-    document.getElementById('st-now-locate').onclick = function () {
-      setMode('all'); kw = ''; if (search) search.value = ''; apply();
-      cur.scrollIntoView({ block: 'start', behavior: 'instant' });
-      cur.classList.remove('flash'); void cur.offsetWidth; cur.classList.add('flash');
-      setTimeout(function () { cur.classList.remove('flash'); }, 1700);
-    };
-  }
-  chips.forEach(function (b) {
-    b.addEventListener('click', function () {
-      setMode(b.dataset.f);
-      apply();
-    });
+
+/* ---------- 场次筛选（R160：按钮带计数） ---------- */
+function visibleCards() {
+  var out = [];
+  document.querySelectorAll('.st-event').forEach(function (card) {
+    var st = card.dataset.status;
+    var okMode = mode === 'all' ||
+      (mode === 'need' && (card.dataset.need === '1' || st === 'scoring')) ||
+      (mode === 'done' && (st === 'calculated' || st === 'published'));
+    card.style.display = okMode ? '' : 'none';
+    if (okMode) out.push(card);
   });
-  if (search) {
-    search.addEventListener('input', function () {
-      kw = search.value.trim();
-      apply();
-      clearTimeout(settleTimer);
-      if (kw) settleTimer = setTimeout(locate, 700);
-    });
-    search.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); clearTimeout(settleTimer); locate(); }
-    });
-  }
-  function locate() {
-    if (!kw) return;
-    var first = visibleCards()[0];
-    if (!first) return;
-    var r = first.getBoundingClientRect();
-    if (r.top < 0 || r.top > window.innerHeight * 0.4) {
-      first.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    first.classList.remove('flash');
-    void first.offsetWidth; /* 重启动画 */
-    first.classList.add('flash');
-    setTimeout(function () { first.classList.remove('flash'); }, 1700);
-  }
-  /* R149 默认筛选：有待办（评分中/未检录完）时直接给「待检录」视图，43 张卡不再一屏铺开。
-     R158 主持人动线：主持的核心工作是播报——存在未播报的已完成场次时默认给「已完成」视图，
-     并给待播报卡描边提示（检录长/检录员不受影响）。 */
-  var ROLE = '{{ role }}';
-  var hasTodo = !!document.querySelector('.st-event[data-status="scoring"], .st-event[data-need="1"]');
-  var defMode = hasTodo ? 'need' : 'all';
-  if (ROLE === 'host') {
-    var annDue = document.querySelectorAll('.done-card .tag.gray');
-    if (annDue.length) {
-      defMode = 'done';
-      annDue.forEach(function (t) { var c0 = t.closest('.done-card'); if (c0) c0.classList.add('ann-due'); });
-    }
-  }
-  setMode(defMode);
-  apply();
-  paintNow();
-  window.__staffApply = apply;
-  window.__staffPaintNow = paintNow;
-})();
+  return out;
+}
+function paintCounts() {
+  var n = {all: 0, need: 0, done: 0};
+  document.querySelectorAll('.st-event').forEach(function (card) {
+    var st = card.dataset.status;
+    n.all += 1;
+    if (card.dataset.need === '1' || st === 'scoring') n.need += 1;
+    if (st === 'calculated' || st === 'published') n.done += 1;
+  });
+  document.querySelectorAll('.status-filter .sf-btn').forEach(function (x) {
+    var el = x.querySelector('.sf-n');
+    if (el) el.textContent = n[x.dataset.f] || 0;
+  });
+}
+function apply() {
+  var shown = visibleCards().length;
+  var empty = document.getElementById('staff-empty');
+  if (empty) empty.style.display = shown ? 'none' : '';
+  paintCounts();
+}
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll('.status-filter .sf-btn').forEach(function (x) {
+    x.classList.toggle('active', x.dataset.f === m);
+  });
+}
+document.querySelectorAll('.status-filter .sf-btn').forEach(function (b) {
+  b.addEventListener('click', function () {
+    setMode(b.dataset.f);
+    apply();
+    saveUIState();
+  });
+});
 
-document.getElementById('logout').onclick = async function () {
-  await api('POST', '/api/logout', {});
-  location.href = CID ? '/competitions/' + CID + '/login' : '/competitions';   /* R149：回到本赛事登录页，而非总管理员登录 */
-};
-
-/* R157：窄屏默认收起「搜索/索引」折叠区（桌面保持展开） */
-if (window.matchMedia && window.matchMedia('(max-width: 719px)').matches) {
-  var more = document.querySelector('details.st-filter-more');
-  if (more) more.open = false;
+/* ---------- R160 跳转原语：目标卡被筛选隐藏时自动切「全部」，instant 滚动 + 闪烁 ---------- */
+function flashCard(card) {
+  card.scrollIntoView({block: 'start', behavior: 'instant'});
+  card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash');
+  setTimeout(function () { card.classList.remove('flash'); }, 1700);
+}
+function ensureCard(card) {
+  if (!card) return;
+  if (card.offsetParent === null || getComputedStyle(card).display === 'none') {
+    setMode('all'); apply();
+    toast('已切到「全部」视图定位该场');
+  }
+  flashCard(card);
+  saveUIState();
 }
 
+/* ---------- R160 搜索：高亮 + 上/下一个匹配（不再边输边塌列表）；纯数字=场序直达 ---------- */
+(function () {
+  var search = document.getElementById('staff-search');
+  if (!search) return;
+  var matches = [], matchIdx = -1, jumped = false, composing = false;
+  function onSearch() {
+    kw = search.value.trim();
+    matches = [];
+    document.querySelectorAll('.st-event').forEach(function (c) {
+      var hit = !!kw && ((c.dataset.code + ' ' + c.dataset.name).toLowerCase().indexOf(kw.toLowerCase()) >= 0);
+      c.classList.toggle('kw-hit', !!hit);
+      if (hit) matches.push(c);
+    });
+    matchIdx = matches.length ? 0 : -1;
+    jumped = false;
+    paintNav();
+    saveUIState();
+  }
+  function paintNav() {
+    var nav = document.getElementById('search-nav');
+    if (!nav) return;
+    nav.hidden = !kw;
+    if (!kw) return;
+    document.getElementById('sn-pos').textContent = matches.length
+      ? ((matchIdx + 1) + ' / ' + matches.length + ' 场匹配')
+      : '无匹配';
+  }
+  function jumpMatch() {
+    if (!matches.length) return;
+    if (!jumped) { jumped = true; matchIdx = 0; }
+    else matchIdx = (matchIdx + 1) % matches.length;
+    ensureCard(matches[matchIdx]);
+    paintNav();
+  }
+  search.addEventListener('compositionstart', function () { composing = true; });
+  search.addEventListener('compositionend', function () { composing = false; onSearch(); });
+  search.addEventListener('input', function () { if (!composing) onSearch(); });
+  search.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (/^\d+$/.test(kw)) {
+      var card = document.querySelector('.st-event[data-seq="' + kw + '"]');
+      if (card) { ensureCard(card); return; }
+    }
+    jumpMatch();
+  });
+  var snPrev = document.getElementById('sn-prev'), snNext = document.getElementById('sn-next');
+  if (snPrev) snPrev.onclick = function () {
+    if (!matches.length) return;
+    jumped = true;
+    matchIdx = (matchIdx - 1 + matches.length) % matches.length;
+    ensureCard(matches[matchIdx]);
+    paintNav();
+  };
+  if (snNext) snNext.onclick = jumpMatch;
+  var snClear = document.getElementById('sn-clear');
+  if (snClear) snClear.onclick = function () { search.value = ''; onSearch(); search.focus(); };
+  window.staffOnSearch = onSearch;
+})();
+
+/* ---------- R160 场序轴：横滑 chip（1…N，红=评分中 绿=完成），点即跳转，滚动时标注当前位 ---------- */
+(function () {
+  var axis = document.getElementById('seq-axis');
+  if (!axis) return;
+  function buildAxis() {
+    var cards = document.querySelectorAll('.st-event');
+    if (!cards.length) { axis.style.display = 'none'; return; }
+    axis.style.display = '';
+    var html = '';
+    cards.forEach(function (c, i) {
+      var st = c.dataset.status;
+      var cls = st === 'scoring' ? 'scoring' : st === 'published' ? 'pub' : st === 'calculated' ? 'calc' : 'pend';
+      /* R160-fix：chip 用 data-code 定位（run_seq 缺失的种子数据也能跳）；无场序时显示位置序号 */
+      var label = c.dataset.seq || String(i + 1);
+      var seqTxt = c.dataset.seq ? ('第' + c.dataset.seq + '场 · ') : '';
+      html += '<button type="button" class="ax-chip ' + cls + '" data-code="' + esc(c.dataset.code) + '"' +
+        ' title="' + esc(seqTxt + c.dataset.name) + '">' + esc(label) + '</button>';
+    });
+    axis.innerHTML = html;
+    markCur();
+  }
+  function markCur() {
+    var chipEls = axis.querySelectorAll('.ax-chip');
+    if (!chipEls.length) return;
+    var filterBox = document.querySelector('.st-filter');
+    var line = (filterBox ? filterBox.getBoundingClientRect().bottom : 120) + 24;
+    var cur = null;
+    document.querySelectorAll('.st-event').forEach(function (c) {
+      if (c.offsetParent === null) return;
+      if (c.getBoundingClientRect().top <= line) cur = c;
+    });
+    chipEls.forEach(function (x) {
+      var on = !!cur && x.dataset.code === cur.dataset.code;
+      x.classList.toggle('cur', !!on);
+      if (on) {
+        var x0 = x.offsetLeft - axis.clientWidth / 2 + x.offsetWidth / 2;
+        axis.scrollLeft = Math.max(0, Math.min(x0, axis.scrollWidth - axis.clientWidth));
+      }
+    });
+  }
+  window.buildAxis = buildAxis;
+  window.staffMarkCur = markCur;
+  axis.addEventListener('click', function (e) {
+    var chip = e.target.closest('.ax-chip');
+    if (!chip || !chip.dataset.code) return;
+    ensureCard(document.querySelector('.st-event[data-code="' + chip.dataset.code + '"]'));
+  });
+  var t = null;
+  window.addEventListener('scroll', function () {
+    if (t) return;
+    t = setTimeout(function () { t = null; markCur(); }, 220);
+  }, {passive: true});
+})();
+
+/* ---------- 退出：回本赛事登录页 ---------- */
+document.getElementById('logout').onclick = async function () {
+  await api('POST', '/api/logout', {});
+  location.href = CID ? '/competitions/' + CID + '/login' : '/competitions';
+};
+
 /* ---------- 检录状态轻刷新（不重载、不移动视口） ---------- */
-function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
-  return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 function progText(ceid, n, total) {
   var el = document.getElementById('prog-' + ceid);
   if (el) { el.textContent = '检录 ' + n + ' / ' + total; if (window.popBadge) popBadge(el); }
-  if (window.__staffPaintNow) window.__staffPaintNow();   /* 当前场次条的检录计数同步 */
 }
 function paintEvent(ceid, checkedArr, n, total) {
   var set = {};
@@ -243,7 +334,10 @@ function paintEvent(ceid, checkedArr, n, total) {
     c.title = on ? '已检录' : '未检录';
   });
   var card = document.querySelector('.st-event[data-ceid="' + ceid + '"]');
-  if (card && card.dataset.need !== undefined) card.dataset.need = (n < total) ? '1' : '0';
+  if (card && card.dataset.need !== undefined) {
+    card.dataset.need = (n < total) ? '1' : '0';
+    apply();
+  }
   progText(ceid, n, total);
 }
 function refreshEvent(ceid) {
@@ -255,6 +349,98 @@ function refreshAllOpen() {
   document.querySelectorAll('.st-event:not(.done-card)').forEach(function (card) {
     refreshEvent(card.dataset.ceid);
   });
+}
+
+/* ---------- R160 SSE 原位刷新：算完/发布只换那张卡；开赛就地翻状态（视口/筛选/展开全保持） ---------- */
+function doneCardHTML(it) {
+  var ceid = it.id, rows = it.results || [];
+  var markMode = it.is_mark && !it.is_final;
+  var names = it.names || {};
+  function nm(num) { return esc(names[String(num)] || ''); }
+  var table;
+  if (markMode) {
+    table = '<table><tr><th>背号</th><th>选手 / 队伍</th><th class="num">Mark数</th><th>晋级</th></tr>' +
+      rows.map(function (r) {
+        return '<tr><td>' + esc(r.competitor_number) + '</td><td>' + nm(r.competitor_number) + '</td><td class="num">' +
+          esc(r.total_score) + '</td><td>' + (r.advancement_status ? '<b class="ok-text">✓ 晋级</b>' : '<span class="muted">未晋级</span>') + '</td></tr>';
+      }).join('') + '</table>' +
+      (it.adv ? '<p class="muted" style="font-size:.85rem;margin:6px 0 0">Mark制预赛：以全部裁判 Mark 票数取前 ' + esc(it.adv) + ' 名（对）晋级，同票并列一并晋级；票数不代表名次。</p>' : '');
+  } else {
+    table = '<table><tr><th>名次</th><th>背号</th><th>选手 / 队伍</th><th class="num">总分</th><th>' + (it.is_final ? '录取' : '晋级') + '</th></tr>' +
+      rows.map(function (r) {
+        var advCell;
+        if (it.is_final) advCell = (it.adv && r.rank <= it.adv) ? '<b class="ok-text">✓ 录取</b>' : '<span class="muted">不计名次</span>';
+        else advCell = r.advancement_status ? '<b class="ok-text">✓ 晋级</b>' : '<span class="muted">未晋级</span>';
+        return '<tr><td>' + esc(r.rank) + '</td><td>' + esc(r.competitor_number) + '</td><td>' + nm(r.competitor_number) +
+          '</td><td class="num">' + esc(r.total_score) + '</td><td>' + advCell + '</td></tr>';
+      }).join('') + '</table>' +
+      (it.is_final && it.adv ? '<p class="muted" style="font-size:.85rem;margin:6px 0 0">本场 ' + rows.length + ' 人（对）上场，顺位录取 ' + esc(it.adv) + ' 名；超出名额者不计入名次。</p>' : '');
+  }
+  var ann = !!it.announced, pub = it.status === 'published';
+  return '<div class="card st-event done-card' + (ROLE === 'host' && !ann ? ' ann-due' : '') + '"' +
+    ' data-ceid="' + ceid + '" data-code="' + esc(it.code) + '" data-name="' + esc(it.name) + '"' +
+    ' data-status="' + esc(it.status) + '" data-seq="' + esc(it.run_seq || '') + '"' +
+    ' data-project="' + esc(it.project || '') + '" data-pname="' + esc(it.project_name || '') + '">' +
+    '<div class="done-head"><h3><span class="st-seq">' + esc(it.run_seq || '—') + '</span>' + esc(it.name) +
+    ' <span class="ev-code muted">' + esc(it.code) + '</span>' +
+    '<span class="tag ' + (pub ? 'ok' : 'acc') + '">' + (pub ? '已发布' : '已计算') + '</span>' +
+    '<span class="tag ' + (ann ? 'ok' : 'gray') + '" id="ann-tag-' + ceid + '">' + (ann ? '已播报 ✓' : '未播报') + '</span></h3>' +
+    '<div class="done-actions">' +
+    '<button type="button" class="btn secondary ann-btn" data-ceid="' + ceid + '" data-state="' + (ann ? 0 : 1) + '">' + (ann ? '取消播报' : '标记已播报') + '</button>' +
+    '<button type="button" class="btn toggle-done" data-ceid="' + ceid + '" aria-expanded="false">查看成绩 ▾</button>' +
+    '</div></div>' +
+    (it.summary ? '<div class="done-sum muted">' + esc(it.summary) + '</div>' : '') +
+    '<div class="done-body" id="done-body-' + ceid + '"><div>' + table +
+    '<p><a class="btn secondary" href="/api/events/' + CID + '/exports?format=markdown&code=' + encodeURIComponent(it.code) + '">下载本场成绩单 (.md)</a></p>' +
+    '</div></div></div>';
+}
+function refreshDoneItem(ceid) {
+  api('GET', '/api/events/' + CID + '/staff-events/' + ceid).then(function (d) {
+    var it = d.item;
+    if (!it || !it.is_done) return;
+    var old = document.querySelector('.st-event[data-ceid="' + ceid + '"]');
+    if (!old) return;
+    var wasDone = old.classList.contains('done-card');
+    var ob = old.querySelector('.done-body');
+    var open = !!(ob && ob.classList.contains('open'));
+    var tmp = document.createElement('div');
+    tmp.innerHTML = doneCardHTML(it);
+    var fresh = tmp.firstChild;
+    /* R160 视口稳定：替换前记录几何——卡片在视口上方时按高度差补偿 scrollY，
+       在视口外时绝不抢视口（此前远处场次算完会把正在检录的人拽走） */
+    var r0 = old.getBoundingClientRect();
+    var y0 = window.scrollY;
+    old.replaceWith(fresh);
+    var r1 = fresh.getBoundingClientRect();
+    var dh = r1.height - r0.height;
+    if (r0.bottom < 80 && dh) window.scrollTo({top: y0 + dh, behavior: 'instant'});
+    if (open) {   /* 保持展开态（重算场景不收起） */
+      var body = fresh.querySelector('.done-body'), btn = fresh.querySelector('.toggle-done');
+      if (body && btn) { body.classList.add('open'); btn.textContent = '收起 ▴'; btn.setAttribute('aria-expanded', 'true'); btn.classList.add('secondary'); }
+    }
+    apply();
+    if (window.buildAxis) buildAxis();
+    saveUIState();
+    if (!wasDone) {
+      /* 仅当卡片已在视口内才滚动定位；否则只闪烁标记 + toast，不打断当前操作 */
+      if (r1.top < window.innerHeight && r1.bottom > 80) flashCard(fresh);
+      else { fresh.classList.add('flash'); setTimeout(function () { fresh.classList.remove('flash'); }, 1700); }
+      toast('「' + it.name + '」成绩已出' + (ROLE === 'host' ? '——可播报' : ''), 'ok');
+    }
+  }).catch(function () {});
+}
+function paintOpened(ceid) {
+  var card = document.querySelector('.st-event[data-ceid="' + ceid + '"]');
+  if (!card || card.classList.contains('done-card')) return;
+  card.dataset.status = 'scoring';
+  card.classList.add('scoring-now');
+  var tag = card.querySelector('.st-status');
+  if (tag) { tag.className = 'tag warn st-status'; tag.textContent = '● 评分中'; if (window.popBadge) popBadge(tag); }
+  var openBtn = card.querySelector('[data-open]');
+  if (openBtn) openBtn.remove();
+  apply();
+  if (window.buildAxis) buildAxis();
+  saveUIState();
 }
 
 /* ---------- 事件委托：动态区域统一在 document 上分发 ---------- */
@@ -273,19 +459,13 @@ function currentChecked(ceid, num, state) {
 function toggleDone(btn) {
   var ceid = btn.dataset.ceid;
   var body = document.getElementById('done-body-' + ceid);
-  var wasOpen = body.classList.contains('open');
-  document.querySelectorAll('.done-card .done-body').forEach(function (b) { b.classList.remove('open'); });
-  document.querySelectorAll('.toggle-done').forEach(function (b) {
-    b.setAttribute('aria-expanded', 'false');
-    b.textContent = '查看成绩 ▾';
-    b.classList.remove('secondary');
-  });
-  if (!wasOpen) {
-    body.classList.add('open');
-    btn.setAttribute('aria-expanded', 'true');
-    btn.textContent = '收起 ▴';
-    btn.classList.add('secondary');   /* 展开后收起动作降为次级视觉权重 */
-  }
+  var open = !body.classList.contains('open');
+  /* R160：不再互斥——允许多场成绩同时展开（对照播报常见） */
+  body.classList.toggle('open', open);
+  btn.setAttribute('aria-expanded', String(open));
+  btn.textContent = open ? '收起 ▴' : '查看成绩 ▾';
+  btn.classList.toggle('secondary', open);
+  saveUIState();
 }
 document.addEventListener('click', function (e) {
   var chip = e.target.closest('.chip');
@@ -325,10 +505,11 @@ document.addEventListener('click', function (e) {
     api('POST', '/api/competition-events/' + ceid3 + '/announce', {announced: state3}).then(function () {
       ann.dataset.state = state3 ? '0' : '1';
       ann.textContent = state3 ? '取消播报' : '标记已播报';
-      /* R150：徽章按 id 定位——旧 :nth-of-type(2) 被 h3 内同型 span 干扰，翻转不生效（UI 动线测试抓到） */
       var tag = document.getElementById('ann-tag-' + ceid3);
       if (tag) { tag.textContent = state3 ? '已播报 ✓' : '未播报';
                  tag.classList.toggle('ok', state3); tag.classList.toggle('gray', !state3); }
+      var card3 = ann.closest('.done-card');
+      if (card3) card3.classList.toggle('ann-due', ROLE === 'host' && !state3);
     }).catch(function (err) { toast('播报标记失败：' + err.message, 'err'); });
     return;
   }
@@ -336,7 +517,46 @@ document.addEventListener('click', function (e) {
   if (tg) toggleDone(tg);
 });
 
-/* ---------- SSE 重载锚点：重载前记录视口内的场次卡，回来后按卡定位（卡片高度会变，scrollY 会漂移） ---------- */
+/* ---------- SSE：R160 起结构性事件不再整页重载（视口/筛选/搜索/展开全保持） ---------- */
+if (CID) connectSSE('/api/events/' + CID + '/stream', {
+  checkin_changed: function (p) { if (p && p.event_id) refreshEvent(p.event_id); },
+  calculation_done: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); },
+  results_published: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); },
+  results_unpublished: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); },
+  competition_event_opened: function (p) { if (p && p.event_id) paintOpened(p.event_id); },
+  competition_event_closed: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); }
+}, refreshAllOpen, 8000);
+
+/* ---------- R160 初始化：恢复上次筛选/搜索/展开 → 应用 → 场序轴 ---------- */
+var __st = loadUIState();
+var hasTodo = !!document.querySelector('.st-event[data-status="scoring"], .st-event[data-need="1"]');
+var defMode = hasTodo ? 'need' : 'all';
+if (ROLE === 'host') {
+  var annDue = document.querySelectorAll('.done-card .tag.gray');
+  if (annDue.length) {
+    defMode = 'done';
+    annDue.forEach(function (t) { var c0 = t.closest('.done-card'); if (c0) c0.classList.add('ann-due'); });
+  }
+}
+if (__st && ['all', 'need', 'done'].indexOf(__st.m) >= 0) defMode = __st.m;
+setMode(defMode);
+if (__st && __st.k) { var si0 = document.getElementById('staff-search'); if (si0) si0.value = __st.k; kw = __st.k; }
+if (__st && __st.x && __st.x.length) {
+  __st.x.forEach(function (ceid) {
+    var body = document.getElementById('done-body-' + ceid);
+    if (!body) return;
+    var btn = body.closest('.done-card').querySelector('.toggle-done');
+    body.classList.add('open');
+    if (btn) { btn.textContent = '收起 ▴'; btn.setAttribute('aria-expanded', 'true'); btn.classList.add('secondary'); }
+  });
+}
+apply();
+if (kw && window.staffOnSearch) staffOnSearch();   /* 恢复搜索高亮与计数（不跳转） */
+if (window.buildAxis) buildAxis();
+window.__staffApply = apply;
+window.__staffSave = saveUIState;
+
+/* SSE 重载锚点（名单类结构性变化仍会整页刷）：重载前记录视口内的场次卡，回来后按卡定位 */
 (function () {
   var KEY = '__staffAnchor';
   window.__beforeSoftReload = function () {
@@ -355,19 +575,13 @@ document.addEventListener('click', function (e) {
   if (code) {
     setTimeout(function () {
       var el = document.querySelector('.st-event[data-code="' + code + '"]');
-      if (el) el.scrollIntoView({ block: 'start', behavior: 'instant' });
-    }, 260);   /* 晚于 app.js 的 scrollY 恢复（0/150ms），锚点定位优先 */
+      if (el) el.scrollIntoView({ block: 'start', behavior: 'instant' });   /* instant：压过全局 smooth，恢复不动画 */
+      if (window.staffMarkCur) staffMarkCur();
+    }, 260);   /* 晚于 app.js 的 scrollY 恢复（0ms instant），锚点定位优先 */
   }
 })();
 
-if (CID) connectSSE('/api/events/' + CID + '/stream', {
-  checkin_changed: function (p) { if (p && p.event_id) refreshEvent(p.event_id); },
-  calculation_done: softReload,
-  competition_event_opened: softReload,
-  results_published: softReload
-}, refreshAllOpen, 8000);
-
-/* ---------- R45 场次索引抽屉：大场次分区导航（数据取自已渲染 DOM，无新增 API） ---------- */
+/* ---------- R45/R160 场次索引抽屉：全屏（手机）+ 内置搜索；点条目必达（自动切筛选） ---------- */
 (function () {
   var btn = document.getElementById('scene-index-btn');
   if (!btn) return;
@@ -379,63 +593,24 @@ if (CID) connectSSE('/api/events/' + CID + '/stream', {
       var st = card.dataset.status;
       (st === 'calculated' || st === 'published' ? done : need).push(card);
     });
-    return { need: need, done: done };
+    return {need: need, done: done};
   }
-
-  function flashCard(card) {
-    /* behavior:'instant'：全局 scroll-behavior:smooth 会与长距离滚动动画叠加导致定位等待 */
-    card.scrollIntoView({ block: 'start', behavior: 'instant' });
-    card.classList.remove('flash');
-    void card.offsetWidth; /* 重启动画 */
-    card.classList.add('flash');
-    setTimeout(function () { card.classList.remove('flash'); }, 1700);
+  function rowHTML(card) {
+    var st = card.dataset.status;
+    var tag = st === 'scoring' ? '<span class="tag warn">● 评分中</span>'
+      : st === 'published' ? '<span class="tag ok">已发布</span>'
+      : st === 'calculated' ? '<span class="tag acc">已计算</span>'
+      : '<span class="tag gray">待开始</span>';
+    var seq = card.dataset.seq ? '第' + esc(card.dataset.seq) + '场' : '—';
+    var prog = card.querySelector('[id^="prog-"]');
+    var meta = esc(card.dataset.pname || '');
+    if (prog) meta += (meta ? ' · ' : '') + esc(prog.textContent);
+    return '<button type="button" class="si-row" data-code="' + esc(card.dataset.code) + '">' +
+      '<span class="si-seq">' + seq + '</span>' +
+      '<span class="si-name">' + esc(card.dataset.name) + '<small>' + meta + '</small></span>' + tag + '</button>';
   }
-
-  function chipLabel(card) {
-    /* R149：索引条目改为「第N场 + 名称」——内部编号（P01Z01-R1A）对检录员无意义 */
-    var seq = card.dataset.seq;
-    return (seq ? '第' + seq + '场 · ' : '') + (card.dataset.name || card.dataset.code);
-  }
-
-  function buildGroup(title, list) {
-    var g = document.createElement('div'); g.className = 'si-group';
-    var t = document.createElement('div'); t.className = 'si-group-title';
-    t.textContent = title;
-    var n = document.createElement('span'); n.className = 'si-count'; n.textContent = list.length + ' 场';
-    t.appendChild(n); g.appendChild(t);
-    if (!list.length) {
-      var p = document.createElement('p'); p.className = 'si-empty'; p.textContent = '无';
-      g.appendChild(p);
-      return g;
-    }
-    /* R149：按项目聚簇（DOM 序=出场序，同项目场次相邻）——项目名可解析才显示子标题，
-       否则退化为平铺（仍带名称）。 */
-    var box = null, curP = null;
-    list.forEach(function (card) {
-      var pn = card.dataset.pname;
-      if (pn && pn !== curP) {
-        curP = pn;
-        var sub = document.createElement('div'); sub.className = 'si-sub';
-        sub.textContent = pn;
-        g.appendChild(sub);
-        box = document.createElement('div'); box.className = 'si-chips';
-        g.appendChild(box);
-      } else if (!box) {
-        box = document.createElement('div'); box.className = 'si-chips';
-        g.appendChild(box);
-      }
-      var c = document.createElement('button');
-      c.type = 'button'; c.className = 'sf-btn si-chip';
-      c.textContent = chipLabel(card);
-      c.title = card.dataset.code || '';
-      c.addEventListener('click', function () { close(); flashCard(card); });
-      box.appendChild(c);
-    });
-    return g;
-  }
-
   function onDocClick(e) {
-    if (!drawer.contains(e.target) && e.target !== btn && !btn.contains(e.target)) close();
+    if (drawer && !drawer.contains(e.target) && e.target !== btn && !btn.contains(e.target)) close();
   }
   function onKey(e) { if (e.key === 'Escape') close(); }
 
@@ -454,11 +629,38 @@ if (CID) connectSSE('/api/events/' + CID + '/stream', {
     x.setAttribute('aria-label', '关闭场次索引'); x.textContent = '✕';
     x.addEventListener('click', close);
     head.appendChild(title); head.appendChild(x);
+    var search = document.createElement('input');
+    search.className = 'si-search'; search.placeholder = '搜场名 / 编号 / 场序';
+    drawer.appendChild(head); drawer.appendChild(search);
     var body = document.createElement('div'); body.className = 'si-body';
-    body.appendChild(buildGroup('进行中', cs.need));
-    body.appendChild(buildGroup('已完成', cs.done));
-    drawer.appendChild(head); drawer.appendChild(body);
+    [['进行中', cs.need], ['已完成', cs.done]].forEach(function (pair) {
+      var g = document.createElement('div'); g.className = 'si-group';
+      var t = document.createElement('div'); t.className = 'si-group-title';
+      t.textContent = pair[0];
+      var n = document.createElement('span'); n.className = 'si-count'; n.textContent = pair[1].length + ' 场';
+      t.appendChild(n); g.appendChild(t);
+      if (!pair[1].length) {
+        var p = document.createElement('p'); p.className = 'si-empty'; p.textContent = '无';
+        g.appendChild(p);
+      } else pair[1].forEach(function (card) { g.insertAdjacentHTML('beforeend', rowHTML(card)); });
+      body.appendChild(g);
+    });
+    drawer.appendChild(body);
+    search.addEventListener('input', function () {
+      var k = search.value.trim().toLowerCase();
+      body.querySelectorAll('.si-row').forEach(function (row) {
+        row.style.display = (!k || row.textContent.toLowerCase().indexOf(k) >= 0 || (row.dataset.code || '').toLowerCase().indexOf(k) >= 0) ? '' : 'none';
+      });
+    });
+    body.addEventListener('click', function (e) {
+      var row = e.target.closest('.si-row');
+      if (!row) return;
+      var card = document.querySelector('.st-event[data-code="' + row.dataset.code + '"]');
+      close();
+      ensureCard(card);   /* R160：目标被筛选隐藏时自动切「全部」——索引条目必达 */
+    });
     document.body.appendChild(drawer);
+    setTimeout(function () { search.focus(); }, 60);
     document.addEventListener('keydown', onKey);
     document.addEventListener('click', onDocClick);
     btn.setAttribute('aria-expanded', 'true');
@@ -470,6 +672,7 @@ if (CID) connectSSE('/api/events/' + CID + '/stream', {
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('click', onDocClick);
     btn.setAttribute('aria-expanded', 'false');
+    btn.focus();
   }
   btn.addEventListener('click', function () { drawer ? close() : open(); });
   if (!document.querySelectorAll('.st-event').length) btn.disabled = true;

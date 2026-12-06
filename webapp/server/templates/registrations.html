@@ -257,7 +257,7 @@ function renderProjects() {
         (dances.length ? '舞种：' + esc(dances.join('、')) : '<span class="tag warn">舞种未标注</span>') +
         (p0.category ? ' · <span class="tag">' + esc(p0.category) + '</span>' : ' · <span class="tag gray">类别未设</span>') +
         (p0.note ? '<br><small>' + esc(p0.note) + '</small>' : '') + '</td>' +
-      '<td>' + n + '</td>' +
+      '<td><span class="cnt-cell">' + n + '</span></td>' +
       '<td><span style="display:flex;gap:4px">' +
         '<button class="btn tiny secondary" data-pedit="' + esc(p0.code) + '">编辑</button>' +
         '<button class="btn tiny danger" data-pcode="' + esc(p0.code) + '">删除</button></span></td></tr>';

@@ -18,9 +18,21 @@ function softReload() {
     sessionStorage.removeItem(k);
     var d = JSON.parse(raw);
     if (Date.now() - d.t > 10000 || !d.y) return;
-    setTimeout(function () { window.scrollTo(0, d.y); }, 0);
-    setTimeout(function () { window.scrollTo(0, d.y); }, 150);
+    /* R160：恢复必须瞬时——默认行为受全局 scroll-behavior:smooth 影响，
+       检录/主持台等长列表页重载后会看到 1s+ 的滚动动画（像「点击后乱滚」） */
+    setTimeout(function () { window.scrollTo({top: d.y, behavior: 'instant'}); }, 0);
+    setTimeout(function () { window.scrollTo({top: d.y, behavior: 'instant'}); }, 150);
   } catch (e) {}
+})();
+
+/* R160：两级导航的当前页签滚入可视区——≤760px 下二级导航横滑，
+   深处的步骤（⑤⑥）active 态会被裁在屏幕外 */
+(function () {
+  var a = document.querySelector('.nav-level2 .nav-sub-item.active');
+  if (!a) return;
+  var c = a.parentElement;
+  if (c.scrollWidth <= c.clientWidth) return;
+  c.scrollLeft = Math.max(0, a.offsetLeft - c.clientWidth / 2 + a.offsetWidth / 2);
 })();
 
 function connectSSE(streamUrl, handlers, pollFn, pollMs) {
