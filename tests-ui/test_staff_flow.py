@@ -115,7 +115,9 @@ def test_host_open_and_publish_inplace(page, client, comp):
         client.submit_sheet(r1a, "平四", {"101": True, "102": True, "103": True, "104": True},
                             client.login_judge(j))
     client.publish(r1a)
-    page.wait_for_timeout(2500)
+    # 条件等待：SSE 实时推送（快路径）或 8s 无条件对账（兜底路径）任一送达即可——
+    # CI runner 曾出现「SSE 已连接但命名事件不送达」，兜底对账保证最终一致
+    page.wait_for_selector('.done-card[data-ceid="%d"]' % r1a, timeout=15000)
     assert len(navs) == 0, "发布不应整页重载（R160 原位刷新）: %d" % len(navs)
     done = page.query_selector('.done-card[data-ceid="%d"]' % r1a)
     assert done, "发布后应原位变为 done-card"
@@ -125,6 +127,7 @@ def test_host_open_and_publish_inplace(page, client, comp):
         summary.text_content() if summary else None)
     y1 = page.evaluate("() => scrollY")
     assert abs(y1 - y0) < 600, "视口不应被抢走（y %d → %d）" % (y0, y1)
+    page.wait_for_timeout(200)   # 让 flash 动画标记稳定后再继续
 
     # 多场同时展开（互斥手风琴已移除）
     done.query_selector(".toggle-done").click()

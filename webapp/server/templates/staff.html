@@ -394,13 +394,16 @@ function doneCardHTML(it) {
     '<p><a class="btn secondary" href="/api/events/' + CID + '/exports?format=markdown&code=' + encodeURIComponent(it.code) + '">下载本场成绩单 (.md)</a></p>' +
     '</div></div></div>';
 }
-function refreshDoneItem(ceid) {
+function refreshDoneItem(ceid, quiet) {
   api('GET', '/api/events/' + CID + '/staff-events/' + ceid).then(function (d) {
     var it = d.item;
     if (!it || !it.is_done) return;
     var old = document.querySelector('.st-event[data-ceid="' + ceid + '"]');
     if (!old) return;
     var wasDone = old.classList.contains('done-card');
+    var annTxt0 = (old.querySelector('#ann-tag-' + ceid) || {}).textContent;
+    var changed = !wasDone || old.dataset.status !== String(it.status) ||
+      annTxt0 !== (it.announced ? '已播报 ✓' : '未播报');
     var ob = old.querySelector('.done-body');
     var open = !!(ob && ob.classList.contains('open'));
     var tmp = document.createElement('div');
@@ -410,7 +413,9 @@ function refreshDoneItem(ceid) {
        在视口外时绝不抢视口（此前远处场次算完会把正在检录的人拽走） */
     var r0 = old.getBoundingClientRect();
     var y0 = window.scrollY;
+    var disp0 = old.style.display;   /* 筛选隐藏态要带到新节点上（quiet 不走 apply） */
     old.replaceWith(fresh);
+    if (disp0) fresh.style.display = disp0;
     var r1 = fresh.getBoundingClientRect();
     var dh = r1.height - r0.height;
     if (r0.bottom < 80 && dh) window.scrollTo({top: y0 + dh, behavior: 'instant'});
@@ -418,10 +423,13 @@ function refreshDoneItem(ceid) {
       var body = fresh.querySelector('.done-body'), btn = fresh.querySelector('.toggle-done');
       if (body && btn) { body.classList.add('open'); btn.textContent = '收起 ▴'; btn.setAttribute('aria-expanded', 'true'); btn.classList.add('secondary'); }
     }
-    apply();
-    if (window.buildAxis) buildAxis();
-    saveUIState();
-    if (!wasDone) {
+    /* 对账（quiet）：内容没变就不动 DOM/场序轴，避免 8s 一轮的无谓重排 */
+    if (changed || !quiet) {
+      apply();
+      if (window.buildAxis) buildAxis();
+      saveUIState();
+    }
+    if (!wasDone && !quiet) {
       /* 仅当卡片已在视口内才滚动定位；否则只闪烁标记 + toast，不打断当前操作 */
       if (r1.top < window.innerHeight && r1.bottom > 80) flashCard(fresh);
       else { fresh.classList.add('flash'); setTimeout(function () { fresh.classList.remove('flash'); }, 1700); }
@@ -518,14 +526,33 @@ document.addEventListener('click', function (e) {
 });
 
 /* ---------- SSE：R160 起结构性事件不再整页重载（视口/筛选/搜索/展开全保持） ---------- */
+function reconcileAll() {
+  /* 低频对账：未完成卡刷检录计数；已完成卡静默刷新（不 toast、不抢视口） */
+  document.querySelectorAll('.st-event:not(.done-card)').forEach(function (card) {
+    refreshEvent(card.dataset.ceid);
+  });
+  document.querySelectorAll('.done-card').forEach(function (card) {
+    refreshDoneItem(card.dataset.ceid, true);
+  });
+}
 if (CID) connectSSE('/api/events/' + CID + '/stream', {
   checkin_changed: function (p) { if (p && p.event_id) refreshEvent(p.event_id); },
   calculation_done: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); },
   results_published: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); },
   results_unpublished: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); },
   competition_event_opened: function (p) { if (p && p.event_id) paintOpened(p.event_id); },
-  competition_event_closed: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); }
-}, refreshAllOpen, 8000);
+  competition_event_closed: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); },
+  /* 重连快照：离线期间错过的一次性事件用全量对账补齐（静默） */
+  state_sync: function () { reconcileAll(); }
+}, null, 0);
+/* R160a 兜底：SSE「已连接但事件静默丢失」（现场网关超时/代理缓冲）时绿点会骗人——
+   无条件低频对账保证别处的算分/发布/检录最终一定出现在本页（内容没变则零重排）。 */
+setInterval(function () {
+  if (document.hidden) return;
+  var ae = document.activeElement;
+  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) return;
+  reconcileAll();
+}, 8000);
 
 /* ---------- R160 初始化：恢复上次筛选/搜索/展开 → 应用 → 场序轴 ---------- */
 var __st = loadUIState();
