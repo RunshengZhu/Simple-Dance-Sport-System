@@ -168,8 +168,9 @@ def shutdown_sidecar():
     _PROC, _READY = None, False
 
 
-def dispatch_tool(name, args, comp_id, actor, audit_fn=None, ip=""):
-    return tools_mod.dispatch_tool(name, args, comp_id, actor, audit_fn=audit_fn, ip=ip)
+def dispatch_tool(name, args, comp_id, actor, audit_fn=None, ip="", is_total_admin=True):
+    return tools_mod.dispatch_tool(name, args, comp_id, actor, audit_fn=audit_fn, ip=ip,
+                                   is_total_admin=is_total_admin)
 
 
 # ---- 会话管理（FastAPI 端点使用） ----
@@ -189,9 +190,9 @@ def session_belongs(session_id, comp_id, actor):
     return bool(session_id) and session_id.startswith("%d:%s:" % (comp_id, actor))
 
 
-def ensure_session(session_id):
+def ensure_session(session_id, is_total_admin=True):
     """会话首次使用时装载（system = router skill 全文；快照按轮次随消息注入）。"""
     if session_id in _CREATED:
         return
-    sidecar_create(session_id, catalog.router_skill_text())
+    sidecar_create(session_id, catalog.router_skill_text(is_total_admin))
     _CREATED.add(session_id)

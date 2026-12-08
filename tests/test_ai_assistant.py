@@ -68,7 +68,7 @@ def env():
 
 def test_catalog_and_router(env):
     assert set(ai_mod.catalog._PLAYBOOKS) == {
-        "setup-projects", "registration-review", "schedule-plan",
+        "create-competition", "setup-projects", "registration-review", "schedule-plan",
         "registration-settings", "prep-status"}
     for pb in ai_mod.catalog._PLAYBOOKS.values():
         assert pb["skills"], pb["name"] + " 无技能"
@@ -157,7 +157,7 @@ def test_chat_relay_with_stub_sidecar(env, monkeypatch):
 
     monkeypatch.setattr(ai_mod, "sidecar_chat_stream", fake_chat)
     monkeypatch.setattr(ai_mod, "ensure_sidecar", lambda: True)
-    monkeypatch.setattr(ai_mod, "ensure_session", lambda sid: seen.setdefault("created", sid))
+    monkeypatch.setattr(ai_mod, "ensure_session", lambda sid, tat=True: seen.setdefault("created", sid))
 
     async def _run():
         transport = httpx.ASGITransport(app=app_module.app)

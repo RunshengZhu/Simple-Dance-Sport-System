@@ -5951,36 +5951,17 @@ async def api_registrations_review(competition_id: int, request: Request = None)
     return {"ok": True, "updated": len(ids)}
 
 
-@app.post("/api/events/{competition_id}/registrations/convert")
-async def api_registrations_convert(competition_id: int, request: Request = None):
-    """审核通过 → 转正式名单（R152 同人一号口径）：
+def _convert_registrations_core(conn, competition_id, rows, start_number=None):
+    """R152 同人一号编入核心（R170 提取共享：端点 + AI 工具）。
 
-    - 一人一号：同一选手姓名的多条报名合并为一个背号（项目并集，各项目一行、
-      搭档按各自条目填写）；此前每条一个号，同名跨条目会违反一人一号。
-    - 重复搭档去重：无序 {选手, 搭档} 相同且项目有交集的报名（选手与舞伴互报）只编入
-      最早一条，其余条目标记「已编入（重复跳过）」并报告——裁判名单/检录名单不出现同对两组号。
-    - 单位冲突：同名多单位时以最早条目为单位编入，报告冲突供管理员事后修正名单。
-    - 幂等保护：选手+项目已在正式名单（如重复点击/已导入 CSV）→ 跳过该行并报告。
-    """
-    s = require_admin(request)
-    ca = _compadmin(request)
-    if ca and ca["comp_id"] != competition_id:
-        raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
-    body = await request.json()
-    conn = db.get_db()
-    rows = db.rows(conn.execute(
-        "SELECT * FROM registrations WHERE competition_id=? AND status='approved' ORDER BY id",
-        (competition_id,)))
-    if body.get("ids"):
-        want = {int(x) for x in body["ids"] if str(x).isdigit()}
-        rows = [r for r in rows if r["id"] in want]
-    if not rows:
-        raise HTTPException(status_code=400, detail="没有待转化的「已通过」报名")
-
+    rows: 已通过报名（dict 列表，含 id/name/partner/projects/unit/unit_self/role/
+          partner_unit/partner_role/team_members/submit_code）。
+    返回 {entries, persons, rows(created), numbers, next, skipped, unit_conflicts}。
+    调用方负责 _audit 和 SSE 发布。"""
     # ① 重复搭档去重（互报）：同对同项目 → 保留最早，其余整条跳过
     by_pair = {}
     ordered = []
-    skipped = []   # {reg, name, code, reason}
+    skipped = []
     for r in rows:
         r = dict(r)
         pn = _reg_norm(r["partner"])
@@ -6004,7 +5985,6 @@ async def api_registrations_convert(competition_id: int, request: Request = None
         ordered.append(r)
 
     # ② 同人一号分组（按归一姓名），组内按条目序取单位/项目并集
-    start = body.get("start_number")
     known = {r["number"] for r in db.rows(conn.execute(
         "SELECT number FROM competitors WHERE competition_id=?", (competition_id,)))}
     maxn = 100
@@ -6013,7 +5993,7 @@ async def api_registrations_convert(competition_id: int, request: Request = None
             maxn = max(maxn, int(n))
         except (TypeError, ValueError):
             pass
-    nxt = int(start) if start and str(start).isdigit() and int(start) > 0 else maxn + 1
+    nxt = int(start_number) if start_number and str(start_number).isdigit() and int(start_number) > 0 else maxn + 1
     existing_comps = db.rows(conn.execute(
         "SELECT name, project_code FROM competitors WHERE competition_id=?", (competition_id,)))
     have = {(_reg_norm(c["name"]), c["project_code"]) for c in existing_comps}
@@ -6053,7 +6033,6 @@ async def api_registrations_convert(competition_id: int, request: Request = None
                     "VALUES(?,?,?,?,?,?,?,?,?)",
                     (competition_id, num, proj, r["name"], unit, r["role"],
                      r["partner"], r["partner_unit"], r["partner_role"]))
-                # R159 队列舞：队员名单随编入落到 team_members，逐人关联到该队伍（competitor 行）
                 try:
                     tm = json.loads(r["team_members"] or "[]")
                 except (ValueError, TypeError):
@@ -6067,14 +6046,45 @@ async def api_registrations_convert(competition_id: int, request: Request = None
                          (r["id"],))
         nxt += 1
     conn.commit()
-    _audit(_actor_name(s), "reg_convert", "comp:{0}".format(competition_id),
-           "转化 {0} 条报名 → {1} 人 {2} 行名单（号 {3}…；跳过 {4}，单位冲突 {5}）".format(
-               len(rows), len(groups), created, used[0] if used else "-", len(skipped), len(unit_conflicts)),
-           _client_ip(request))
-    sse.bus.publish(competition_id, "schedule_changed", {"converted": len(rows)})
-    return {"ok": True, "entries": len(rows), "persons": len(groups), "rows": created,
+    return {"entries": len(rows), "persons": len(groups), "rows": created,
             "numbers": used[:20], "next": nxt,
             "skipped": skipped, "unit_conflicts": unit_conflicts}
+
+
+@app.post("/api/events/{competition_id}/registrations/convert")
+async def api_registrations_convert(competition_id: int, request: Request = None):
+    """审核通过 → 转正式名单（R152 同人一号口径）：
+
+    - 一人一号：同一选手姓名的多条报名合并为一个背号（项目并集，各项目一行、
+      搭档按各自条目填写）；此前每条一个号，同名跨条目会违反一人一号。
+    - 重复搭档去重：无序 {选手, 搭档} 相同且项目有交集的报名（选手与舞伴互报）只编入
+      最早一条，其余条目标记「已编入（重复跳过）」并报告——裁判名单/检录名单不出现同对两组号。
+    - 单位冲突：同名多单位时以最早条目为单位编入，报告冲突供管理员事后修正名单。
+    - 幂等保护：选手+项目已在正式名单（如重复点击/已导入 CSV）→ 跳过该行并报告。
+    """
+    s = require_admin(request)
+    ca = _compadmin(request)
+    if ca and ca["comp_id"] != competition_id:
+        raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
+    body = await request.json()
+    conn = db.get_db()
+    rows = db.rows(conn.execute(
+        "SELECT * FROM registrations WHERE competition_id=? AND status='approved' ORDER BY id",
+        (competition_id,)))
+    if body.get("ids"):
+        want = {int(x) for x in body["ids"] if str(x).isdigit()}
+        rows = [r for r in rows if r["id"] in want]
+    if not rows:
+        raise HTTPException(status_code=400, detail="没有待转化的「已通过」报名")
+
+    result = _convert_registrations_core(conn, competition_id, rows, body.get("start_number"))
+    _audit(_actor_name(s), "reg_convert", "comp:{0}".format(competition_id),
+           "转化 {0} 条报名 → {1} 人 {2} 行名单（号 {3}…；跳过 {4}，单位冲突 {5}）".format(
+               result["entries"], result["persons"], result["rows"],
+               result["numbers"][0] if result["numbers"] else "-", len(result["skipped"]), len(result["unit_conflicts"])),
+           _client_ip(request))
+    sse.bus.publish(competition_id, "schedule_changed", {"converted": result["entries"]})
+    return {"ok": True, **result}
 
 
 @app.get("/api/events/{competition_id}/registrations/export")
@@ -7563,10 +7573,12 @@ async def api_ai_chat(request: Request):
     """AI 助手会话（仅管理员）：sidecar 中继 + 赛事上下文快照逐轮注入。SSE 逐行事件。"""
     s = require_admin(request)
     comp = _current_competition(request)
-    if not comp:
-        raise HTTPException(status_code=400, detail="无激活赛事")
     ca = _compadmin(request)
-    if ca and ca["comp_id"] != comp["id"]:
+    is_total_admin = ca is None
+    # 总管理员无激活赛事时允许对话（create-competition 剧本可用）；赛事管理员必须有绑定赛事
+    if not comp and not is_total_admin:
+        raise HTTPException(status_code=400, detail="无激活赛事")
+    if ca and comp and ca["comp_id"] != comp["id"]:
         raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
     actor = _actor_name(s)
     if not _ai_rate_ok(actor):
@@ -7580,17 +7592,22 @@ async def api_ai_chat(request: Request):
     if not message:
         raise HTTPException(status_code=400, detail="消息不能为空")
     session_id = str(body.get("session_id") or "")
-    if not ai_assistant.session_belongs(session_id, comp["id"], actor):
-        session_id = ai_assistant.new_session_id(comp["id"], actor)
+    _clamp_cid = comp["id"] if comp else 0
+    if not ai_assistant.session_belongs(session_id, _clamp_cid, actor):
+        session_id = ai_assistant.new_session_id(_clamp_cid, actor)
     conn = db.get_db()
-    try:
-        snapshot = ai_assistant.dispatch_tool("comp_snapshot", {}, comp["id"], actor)["data"]
-        snap_text = "【当前赛事（实测）】" + json.dumps(snapshot, ensure_ascii=False)
-    except Exception:
-        snap_text = ""
+    snap_text = ""
+    if comp:
+        try:
+            snapshot = ai_assistant.dispatch_tool("comp_snapshot", {}, comp["id"], actor)["data"]
+            snap_text = "【当前赛事（实测）】" + json.dumps(snapshot, ensure_ascii=False)
+        except Exception:
+            pass
+    elif is_total_admin:
+        snap_text = "【当前状态】暂无激活赛事——可用 create_competition 工具创建。"
     full_message = (snap_text + "\n\n" if snap_text else "") + message
-    ai_assistant.ensure_session(session_id)   # 首次使用装载 pi 会话（system=router skill）
-    _audit(actor, "ai_chat", "comp:%d" % comp["id"], page, _client_ip(request))
+    ai_assistant.ensure_session(session_id, is_total_admin)   # 首次使用装载 pi 会话
+    _audit(actor, "ai_chat", "comp:%d" % comp["id"] if comp else "no-comp", page, _client_ip(request))
 
     def _event_stream():
         # 同步生成器：Starlette 自动放线程池迭代（sidecar ndjson 为阻塞读）。

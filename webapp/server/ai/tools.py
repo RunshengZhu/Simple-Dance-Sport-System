@@ -421,6 +421,81 @@ def tool_settings_update(conn, comp_id, actor, reg_open=None, reg_modes=None, re
     return tool_settings_get(conn, comp_id, actor)
 
 
+def tool_convert_registrations(conn, comp_id, actor):
+    from server.app import _convert_registrations_core
+    rows = db.rows(conn.execute(
+        "SELECT * FROM registrations WHERE competition_id=? AND status='approved' ORDER BY id",
+        (comp_id,)))
+    if not rows:
+        raise ToolError("NO_DATA", "没有待转化的「已通过」报名——先审核通过再编入")
+    result = _convert_registrations_core(conn, comp_id, rows)
+    return {"编入报名条目": result["entries"], "生成正式名单行": result["rows"],
+            "分配背号": result["numbers"][:20], "跳过": len(result["skipped"])}
+
+
+def tool_create_competition(conn, comp_id, actor, name="", date="", location="",
+                            admin_username="", admin_password=""):
+    name = str(name or "").strip()[:80]
+    admin_username = str(admin_username or "").strip()
+    admin_password = str(admin_password or "")
+    if not name:
+        raise ToolError("BAD_ARGS", "赛事名称必填")
+    if not admin_username or len(admin_password) < 6:
+        raise ToolError("BAD_ARGS", "管理员用户名与口令（≥6 位）必填")
+    from server.app import _hash_pw
+    cur = conn.execute("INSERT INTO competitions(name, date, location, active) VALUES(?,?,?,1)",
+                       (name, str(date or ""), str(location or "")))
+    new_cid = cur.lastrowid
+    conn.execute("INSERT INTO users(username, pw_hash, pw_plain, role, display_name, comp_id, active) "
+                 "VALUES(?,?,?,?,?,?,1)",
+                 (admin_username, _hash_pw(admin_password), admin_password, "compadmin",
+                  name[:20] + "管理员", new_cid))
+    conn.commit()
+    return {"competition_id": new_cid, "name": name, "date": date, "location": location,
+            "admin_username": admin_username, "admin_password": admin_password,
+            "login_url": "/competitions/%d/login?role=admin" % new_cid,
+            "activated": True}
+
+
+def tool_import_judges(conn, comp_id, actor, names=None):
+    from server.app import _natural_key
+    name_list = [str(x).strip() for x in (names or []) if str(x).strip()]
+    if not name_list:
+        raise ToolError("BAD_ARGS", "请提供裁判姓名列表")
+    seq = conn.execute("SELECT COUNT(*) c FROM judges WHERE competition_id=?", (comp_id,)).fetchone()["c"]
+    added = []
+    for nm in name_list:
+        seq += 1
+        code = "J{0}".format(seq)
+        conn.execute("INSERT INTO judges(competition_id, code, name) VALUES(?,?,?)", (comp_id, code, nm))
+        added.append({"code": code, "name": nm})
+    conn.commit()
+    return {"added_n": len(added), "judges": added}
+
+
+def tool_create_user(conn, comp_id, actor, username="", password="", role="marshal", display_name=""):
+    username = str(username or "").strip()
+    password = str(password or "")
+    role = str(role or "marshal").strip()
+    if role not in ("marshal", "host", "printer", "compadmin"):
+        raise ToolError("BAD_ARGS", "role 须为 marshal/host/printer/compadmin")
+    if not username or len(password) < 6:
+        raise ToolError("BAD_ARGS", "用户名与口令（≥6 位）必填")
+    from server.app import _hash_pw
+    dup = conn.execute("SELECT 1 FROM users WHERE username=? COLLATE NOCASE", (username,)).fetchone()
+    if dup:
+        raise ToolError("ALREADY_EXISTS", "用户名已存在: " + username)
+    cid = comp_id if role in ("marshal", "host", "printer") else None
+    if role == "compadmin":
+        cid = comp_id
+    conn.execute("INSERT INTO users(username, pw_hash, pw_plain, role, display_name, comp_id, active) "
+                 "VALUES(?,?,?,?,?,?,1)",
+                 (username, _hash_pw(password), password, role,
+                  str(display_name or "").strip()[:30], cid))
+    conn.commit()
+    return {"created": {"username": username, "role": role, "display_name": display_name or username}}
+
+
 # ---------------------------------------------------------------- 注册表
 
 def _reg_tools():
@@ -503,6 +578,19 @@ def _reg_tools():
                                             "reg_max_projects": {"type": "integer", "description": "每人限报项目数"},
                                             "reg_max_unit_entries": {"type": "integer", "description": "单位报名上限"}},
           "required": []}, "修改报名设置（写操作，仅传要改的字段）", ""),
+        ("convert_registrations", "registration", True, False, tool_convert_registrations,
+         {"type": "object", "properties": {}}, "将全部已通过报名按一人一号编入正式名单（写操作，自动去重，幂等）",
+         "convert_registrations 是写操作：先向用户复述将编入的报名数量，取得同意后调用。无需参数（自动取全部已通过条目）"),
+       ("import_judges", "overview", True, False, tool_import_judges,
+         {"type": "object", "properties": {"names": {"type": "array", "items": {"type": "string"}, "description": "裁判姓名列表，按顺位排列"}},
+          "required": ["names"]}, "批量导入裁判（写操作，编号自动分配 J1…Jn）", ""),
+        ("create_user", "settings", True, False, tool_create_user,
+         {"type": "object", "properties": {"username": {"type": "string", "description": "用户名（登录用，唯一）"},
+                                            "password": {"type": "string", "description": "初始口令（≥6 位）"},
+                                            "role": {"type": "string", "description": "marshal / host / printer / compadmin"},
+                                            "display_name": {"type": "string", "description": "显示名（检录署名用，可空）"}},
+          "required": ["username", "password", "role"]}, "创建工作人员账号（写操作）",
+         "create_user 是写操作：创建前向用户复述账号信息并取得同意"),
     ]
 
 
@@ -514,26 +602,40 @@ _ROUTER_TOOL = {
                "required": ["playbook"]},
     "guideline": "任何数据查询或修改，先 select_playbook 选对剧本；闲聊/问候不调用",
 }
-TOOLS = [_ROUTER_TOOL] + [
+_GLOBAL_CREATE_COMP = {
+    "name": "create_competition", "skill": "_global", "write": True, "confirm": False,
+    "fn": tool_create_competition, "total_admin_only": True,
+    "description": "创建赛事并生成赛事管理员账号（仅总管理员）",
+    "schema": {"type": "object", "properties": {"name": {"type": "string", "description": "赛事名称"},
+                                               "date": {"type": "string", "description": "日期（可空）"},
+                                               "location": {"type": "string", "description": "地点（可空）"},
+                                               "admin_username": {"type": "string", "description": "赛事管理员用户名"},
+                                               "admin_password": {"type": "string", "description": "初始口令（≥6位）"}},
+              "required": ["name", "admin_username", "admin_password"]},
+    "guideline": "create_competition 仅总管理员可用：创建后自动激活并返回登录入口。请先向用户复述赛事名称与管理员账号信息并取得确认",
+}
+TOOLS = [_ROUTER_TOOL, _GLOBAL_CREATE_COMP] + [
     {"name": n, "skill": sk, "write": w, "confirm": c, "fn": fn, "schema": sc, "description": d, "guideline": g}
     for (n, sk, w, c, fn, sc, d, g) in _reg_tools()
 ]
 TOOLS_BY_NAME = {t["name"]: t for t in TOOLS}
 
 
-def dispatch_tool(name, args, comp_id, actor, audit_fn=None, ip=""):
+def dispatch_tool(name, args, comp_id, actor, audit_fn=None, ip="", is_total_admin=True):
     """工具分发：comp_id 钳制注入 + 类型化信封 + 审计。返回（含 activate/guide 的路由工具特判）。"""
     if name == "select_playbook":
         from .catalog import playbook_activation
         act = playbook_activation(str((args or {}).get("playbook", "")))
         if not act:
             return {"ok": False, "error": {"code": "NO_DATA",
-                    "message": "剧本不存在，可选：setup-projects / registration-review / schedule-plan / registration-settings / prep-status"}}
+                    "message": "剧本不存在，可选：create-competition / setup-projects / registration-review / schedule-plan / registration-settings / prep-status"}}
         return {"ok": True, "data": {"playbook": act["name"], "要点": act["guide"]},
                 "guide": act["guide"], "activate": act["tool_names"]}
     t = TOOLS_BY_NAME.get(name)
     if not t:
         return {"ok": False, "error": {"code": "NOT_FOUND", "message": "工具不存在: %s" % name}}
+    if t.get("total_admin_only") and not is_total_admin:
+        return {"ok": False, "error": {"code": "FORBIDDEN", "message": "仅总管理员可用该工具"}}
     args = {k: v for k, v in (args or {}).items() if k in (t["schema"].get("properties") or {})}
     if t["confirm"]:
         args.setdefault("confirm", False)

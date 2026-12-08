@@ -7,3 +7,4 @@
 | schedule-plan | 赛程 场次 编排 轮次 生成 名单 | schedule | 赛程结构查看与编排 |
 | registration-settings | 开放报名 报名设置 限报 报名说明 | overview registrations | 报名开关与规则 |
 | prep-status | 筹备 体检 缺口 总览 团体总分 | overview team-standings runboard | 筹备完成度与比赛日状态 |
+| create-competition | 创建赛事 建赛 新比赛 管理员账号 | events | 创建新赛事并生成赛事管理员账号 |

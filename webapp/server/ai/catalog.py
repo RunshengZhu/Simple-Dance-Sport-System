@@ -104,7 +104,7 @@ def route_playbook(message, page=""):
     return scored[0][1]
 
 
-def playbook_activation(name):
+def playbook_activation(name, is_total_admin=True):
     """剧本激活：guide = 剧本正文 + 各技能正文；tool_names = 技能工具并集（含 router 工具）。"""
     pb = _PLAYBOOKS.get(name)
     if not pb:
@@ -119,12 +119,38 @@ def playbook_activation(name):
             guide_parts.append("【%s：%s】\n%s" % (sk, meta["description"], meta["body"]))
         for t in tools_mod.TOOLS:
             if t["skill"] == sk and t["name"] not in tool_names:
+                if t.get("total_admin_only") and not is_total_admin:
+                    continue
                 tool_names.append(t["name"])
     return {"name": name, "guide": "\n\n".join(guide_parts), "tool_names": tool_names,
             "max_steps": pb["max_steps"]}
 
 
-def router_skill_text():
+def _load_playbooks():
+    out = {}
+    idx = os.path.join(_DIR, "playbooks")
+    for fn in sorted(os.listdir(idx)):
+        if not fn.endswith(".md") or fn.startswith("_"):
+            continue
+        meta, body = _parse_md(open(os.path.join(idx, fn), encoding="utf-8").read())
+        if meta.get("name"):
+            out[meta["name"]] = {
+                "name": meta["name"],
+                "pages": _list_of(meta.get("pages")),
+                "skills": _list_of(meta.get("skills")),
+                "max_steps": int(meta.get("max_steps") or 6),
+                "triggers": _list_of(meta.get("triggers")) or _triggers_from_index(meta["name"]),
+                "duty": meta.get("适用") or meta.get("description") or "",
+                "body": body,
+                "file": fn,
+            }
+    return out
+
+
+_PLAYBOOKS = _load_playbooks()
+
+
+def router_skill_text(is_total_admin=True):
     """唯一的 router skill（会话 system 主体）：基线人设 + 剧本索引 + 规则。"""
     lines = [
         "你是体育舞蹈赛事筹备助手，服务对象是赛事管理员。当前赛事与管理员身份由系统注入，"
@@ -141,6 +167,8 @@ def router_skill_text():
     ]
     for name, pb in _PLAYBOOKS.items():
         lines.append("- %s：%s（触发：%s）" % (name, pb["duty"] or name, "、".join(pb["triggers"][:6]) or "—"))
+    if is_total_admin:
+        lines.append("- create-competition：创建一场新赛事并生成赛事管理员账号（触发：创建赛事 建赛 新比赛）")
     lines.append("")
     lines.append("你当前能用的工具在每次请求的工具声明里；未声明的工具不可凭空调用。")
     return "\n".join(lines)
