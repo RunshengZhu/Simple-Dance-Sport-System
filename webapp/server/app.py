@@ -84,7 +84,8 @@ def _parse_rate(s: str, default):
 
 
 RATE_GENERAL = _parse_rate(os.environ.get("DSPORT_RATE_GENERAL", ""), (300, 10))   # 常规页面/接口
-RATE_LOGIN = _parse_rate(os.environ.get("DSPORT_RATE_LOGIN", ""), (30, 60))        # 登录限速（R98d 10→30：比赛日场馆同 IP 下 11 裁判+工作人员集中登录的合法场景；防爆破仍由 api_login 内失败封禁兜底）
+RATE_LOGIN = _parse_rate(os.environ.get("DSPORT_RATE_LOGIN", ""), (30, 60))
+RATE_AI = _parse_rate(os.environ.get("DSPORT_RATE_AI", ""), (30, 60))   # R170 AI 助手会话（按管理员）        # 登录限速（R98d 10→30：比赛日场馆同 IP 下 11 裁判+工作人员集中登录的合法场景；防爆破仍由 api_login 内失败封禁兜底）
 MAX_BODY = int(os.environ.get("DSPORT_MAX_BODY", str(220 * 1024 * 1024)))          # 上传保护
 _RATE: dict = {}   # (slot, window_start) -> count（内存态，单 worker；重启即清零）
 
@@ -7539,3 +7540,87 @@ async def _startup():
     db.get_db().execute(
         "DELETE FROM sessions WHERE created_at < datetime('now','localtime','-30 days')")
     db.get_db().commit()
+
+
+
+
+# ------------------------------------------------------------------ R170 AI 助手（管理员侧边栏）
+_ai_rl = {}          # 管理员 -> [窗口起点, 计数]
+
+
+def _ai_rate_ok(actor):
+    now = time.time()
+    win = _ai_rl.get(actor)
+    if not win or now - win[0] >= 60:
+        _ai_rl[actor] = [now, 1]
+        return True
+    win[1] += 1
+    return win[1] <= RATE_AI[0]
+
+
+@app.post("/api/ai/chat")
+async def api_ai_chat(request: Request):
+    """AI 助手会话（仅管理员）：sidecar 中继 + 赛事上下文快照逐轮注入。SSE 逐行事件。"""
+    s = require_admin(request)
+    comp = _current_competition(request)
+    if not comp:
+        raise HTTPException(status_code=400, detail="无激活赛事")
+    ca = _compadmin(request)
+    if ca and ca["comp_id"] != comp["id"]:
+        raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
+    actor = _actor_name(s)
+    if not _ai_rate_ok(actor):
+        raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试")
+    from server import ai as ai_assistant
+    if not ai_assistant.ensure_sidecar():
+        raise HTTPException(status_code=503, detail="AI 助手暂不可用（sidecar 未就绪，检查 DSPORT_AI_* 配置）")
+    body = await request.json()
+    message = str(body.get("message") or "").strip()[:4000]
+    page = str(body.get("page") or "")[:40]
+    if not message:
+        raise HTTPException(status_code=400, detail="消息不能为空")
+    session_id = str(body.get("session_id") or "")
+    if not ai_assistant.session_belongs(session_id, comp["id"], actor):
+        session_id = ai_assistant.new_session_id(comp["id"], actor)
+    conn = db.get_db()
+    try:
+        snapshot = ai_assistant.dispatch_tool("comp_snapshot", {}, comp["id"], actor)["data"]
+        snap_text = "【当前赛事（实测）】" + json.dumps(snapshot, ensure_ascii=False)
+    except Exception:
+        snap_text = ""
+    full_message = (snap_text + "\n\n" if snap_text else "") + message
+    ai_assistant.ensure_session(session_id)   # 首次使用装载 pi 会话（system=router skill）
+    _audit(actor, "ai_chat", "comp:%d" % comp["id"], page, _client_ip(request))
+
+    def _event_stream():
+        # 同步生成器：Starlette 自动放线程池迭代（sidecar ndjson 为阻塞读）。
+        # 任何异常都收敛为 degraded 结束事件，不留悬挂流。
+        try:
+            for evt in ai_assistant.sidecar_chat_stream(session_id, full_message):
+                yield "data: " + json.dumps(evt, ensure_ascii=False) + "\n\n"
+        except Exception as e:
+            yield "data: " + json.dumps({"type": "done", "text": "", "degraded": True,
+                                          "error": str(e)[:200]}, ensure_ascii=False) + "\n\n"
+        yield "event: end\ndata: {}\n\n"
+
+    return StreamingResponse(_event_stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/ai/tool")
+async def api_ai_tool(request: Request):
+    """sidecar 工具回调（仅本机 + 令牌互证）：comp_id 自会话钳制，写操作统一审计。"""
+    from server import ai as ai_assistant
+    if request.headers.get("x-sidecar-token") != ai_assistant.current_token():
+        raise HTTPException(status_code=403, detail="forbidden")
+    cli = request.client
+    if cli and cli.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(status_code=403, detail="forbidden")
+    body = await request.json()
+    sid = str(body.get("session_id") or "")
+    m = re.match(r"^(\d+):", sid)
+    if not m:
+        raise HTTPException(status_code=400, detail="bad session")
+    comp_id = int(m.group(1))
+    return ai_assistant.dispatch_tool(str(body.get("tool") or ""), body.get("args") or {},
+                                      comp_id, "AI助手", audit_fn=_audit, ip=_client_ip(request))

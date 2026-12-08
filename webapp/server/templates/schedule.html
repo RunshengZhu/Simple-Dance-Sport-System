@@ -4,6 +4,7 @@
 {% block cid %}{{ comp.id }}{% endblock %}
 {% block title %}赛程编排 · {{ comp.name }}{% endblock %}
 {% block bodyclass %}schedule-page{% endblock %}
+{% block bodyattrs %}data-ai="1"{% endblock %}
 {% block nav %}{% endblock %}
 {% block content %}
 {{ bar(comp, 'schedule') }}

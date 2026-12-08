@@ -3,6 +3,7 @@
 {% set autorefresh = true %}
 {% block title %}团体总分 · {{ comp.name }}{% endblock %}
 {% block nav %}{% endblock %}
+{% block bodyattrs %}data-ai="1"{% endblock %}
 {% block content %}
 {{ bar(comp, 'standings') }}
 <h1>团体总分榜（管理口径：全部已计算场次）</h1>

@@ -4,6 +4,7 @@
 {% block cid %}{{ comp.id }}{% endblock %}
 {% block title %}赛事总览 · {{ comp.name }}{% endblock %}
 {% block nav %}{% endblock %}
+{% block bodyattrs %}data-ai="1"{% endblock %}
 {% block content %}
 {{ bar(comp, 'overview') }}
 <h1>赛事总览 <span class="tag {{ 'ok' if phase == '已收官' else 'warn' if phase == '比赛中' else 'gray' }}">{{ phase }}</span></h1>

@@ -18,7 +18,7 @@
 </script>
 <link rel="stylesheet" href="/static/style.css?v=r145">
 </head>
-<body class="{% block bodyclass %}{% endblock %}">
+<body class="{% block bodyclass %}{% endblock %}" {% block bodyattrs %}{% endblock %}>
 <header>
   <a href="/" class="brand" title="回到工具箱首页">体育舞蹈工具箱</a>
   <nav>
@@ -40,6 +40,7 @@
   </p>{% endblock %}
 </footer>
 <div id="toast-wrap" aria-live="polite"></div>
+{% block ai_sidebar %}<script src="/static/ai-sidebar.js" defer></script>{% endblock %}
 <script>window.CID = {% block cid %}0{% endblock %};</script>
 <script src="/static/app.js"></script>
 <script>

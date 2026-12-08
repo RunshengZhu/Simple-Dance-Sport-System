@@ -2,6 +2,7 @@
 {% from "_comp_bar.html" import bar with context %}
 {% block cid %}{{ comp.id }}{% endblock %}
 {% block bodyclass %}body-wide{% endblock %}
+{% block bodyattrs %}data-ai="1"{% endblock %}
 {% block title %}设项与报名 · {{ comp.name }}{% endblock %}
 {% block nav %}{% endblock %}
 {% block content %}

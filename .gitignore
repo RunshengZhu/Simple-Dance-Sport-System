@@ -198,3 +198,6 @@ dist/
 *.egg-info/
 # 运行时数据（SQLite）
 data/
+
+# AI 助手 sidecar（Node）
+ai-agent/node_modules/
