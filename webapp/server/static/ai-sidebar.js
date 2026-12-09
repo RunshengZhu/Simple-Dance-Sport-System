@@ -107,7 +107,7 @@
             log.scrollTop = log.scrollHeight;
             return;
           }
-          buf += new TextDecoder().decode(chunk, { stream: true });
+          buf += new TextDecoder().decode(chunk.value, { stream: true });
           var lines = buf.split("\n"); buf = lines.pop();
           lines.forEach(function (line) {
             if (!line.startsWith("data: ")) return;

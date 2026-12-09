@@ -111,7 +111,7 @@ def tool_runboard_status(conn, comp_id, actor):
 
 
 def tool_team_standings(conn, comp_id, actor):
-    from server.core import team_standing
+    from core import team_standing
     try:
         rows = team_standing.compute_team_standings(conn, comp_id)
     except Exception as e:
