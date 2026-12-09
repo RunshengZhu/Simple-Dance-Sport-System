@@ -112,6 +112,13 @@ def playbook_activation(name, is_total_admin=True):
     guide_parts = [pb["body"]]
     tool_names = ["select_playbook"]
     for sk in pb["skills"]:
+        if sk == "_global":
+            # 全局技能：直接取 total_admin_only 标记的工具
+            for t in tools_mod.TOOLS:
+                if t.get("total_admin_only") and t["name"] not in tool_names:
+                    if is_total_admin:
+                        tool_names.append(t["name"])
+            continue
         meta = _SKILLS.get(sk)
         if not meta:
             continue

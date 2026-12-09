@@ -305,10 +305,9 @@ def tool_schedule_add(conn, comp_id, actor, code="", name="", project="", round_
     if not proj:
         raise ToolError("NO_DATA", "项目编号 %s 不存在（先 project_create 或用现有编号）" % project)
     dance_list = [x.strip() for x in re.split("[,，]", dances or "") if x.strip()]
-    conn.execute("INSERT INTO events(competition_id, code, name, project_code, round, scoring_type, status, dances) "
-                 "VALUES(?,?,?,?,?,?,'pending',?)",
-                 (comp_id, code, name, project, max(1, int(round_no or 1)), str(scoring_type)[:10],
-                  ",".join(dance_list)))
+    conn.execute("INSERT INTO events(competition_id, code, name, project_code, round, scoring_type, status) "
+                 "VALUES(?,?,?,?,?,?,'pending')",
+                 (comp_id, code, name, project, max(1, int(round_no or 1)), str(scoring_type)[:10]))
     eid = conn.execute("SELECT id FROM events WHERE competition_id=? AND code=?", (comp_id, code)).fetchone()["id"]
     ord_i = 0
     for dn in dance_list:
