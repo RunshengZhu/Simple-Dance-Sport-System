@@ -46,6 +46,11 @@ def _sidecar_dir():
     return candidates[0]
 
 
+def _agent_dir():
+    return os.environ.get("DSPORT_AI_AGENT_DIR",
+                          os.path.join(_sidecar_dir(), "config"))
+
+
 def _write_config(router_text):
     """生成 sidecar 运行配置：models.json（含 key，0600）/ SYSTEM.md / tool-catalog.json。"""
     cfg = _agent_dir()
