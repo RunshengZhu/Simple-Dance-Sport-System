@@ -2,6 +2,7 @@
 {% from "_comp_bar.html" import bar with context %}
 {% block title %}大屏控制{% endblock %}
 {% block nav %}{% endblock %}
+{% block bodyattrs %}data-ai="1"{% endblock %}
 {% block content %}
 {{ bar(comp, 'screen') }}
 <h1>大屏控制</h1>

@@ -4,6 +4,7 @@
 {% block cid %}{{ comp.id }}{% endblock %}
 {% block title %}名单 · {{ comp.name }}{% endblock %}
 {% block nav %}{% endblock %}
+{% block bodyattrs %}data-ai="1"{% endblock %}
 {% block content %}
 {{ bar(comp, 'roster') }}
 <h1>名单 <span class="muted">{{ entries | length }} 条报项 · {{ judges | length }} 名裁判</span></h1>

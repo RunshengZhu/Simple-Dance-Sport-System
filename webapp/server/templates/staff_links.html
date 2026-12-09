@@ -3,6 +3,7 @@
 {% block cid %}{{ comp.id }}{% endblock %}
 {% block title %}工作人员与直达链接 · {{ comp.name }}{% endblock %}
 {% block nav %}{% endblock %}
+{% block bodyattrs %}data-ai="1"{% endblock %}
 {% block content %}
 {{ bar(comp, 'staff-links') }}
 <h1>工作人员与直达链接 <span class="muted">{{ comp.name }}</span></h1>

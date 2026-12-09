@@ -3,6 +3,7 @@
 {% block cid %}{{ comp.id }}{% endblock %}
 {% block title %}场次控制台 · {{ ev.name }}{% endblock %}
 {% block nav %}{% endblock %}
+{% block bodyattrs %}data-ai="1"{% endblock %}
 {% block content %}
 {{ bar(comp, 'schedule') }}
 {% macro roster_card() %}
