@@ -31,14 +31,19 @@ def _server_root():
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def _agent_dir():
-    return os.environ.get("DSPORT_AI_AGENT_DIR",
-                          os.path.join(os.path.dirname(_server_root()), "ai-agent", "config"))
-
-
 def _sidecar_dir():
-    return os.environ.get("DSPORT_AI_SIDECAR_DIR",
-                          os.path.join(os.path.dirname(_server_root()), "ai-agent"))
+    """定位 ai-agent 目录：生产为 dancesport-service/ai-agent（server 的兄弟）；
+    本地为 repo/ai-agent（webapp 的兄弟）。按 node_modules 存在性探测。"""
+    env = os.environ.get("DSPORT_AI_SIDECAR_DIR")
+    if env:
+        return env
+    sr = _server_root()
+    candidates = [os.path.join(sr, "ai-agent"),
+                  os.path.join(os.path.dirname(sr), "ai-agent")]
+    for c in candidates:
+        if os.path.isdir(os.path.join(c, "node_modules")):
+            return c
+    return candidates[0]
 
 
 def _write_config(router_text):
