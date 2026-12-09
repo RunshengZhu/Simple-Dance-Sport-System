@@ -71,6 +71,13 @@ def ensure_sidecar():
     global _PROC, _READY, _TOKEN, _PORT, _CALLBACK_BASE, _STARTED_AT
     if _READY and _PROC and _PROC.poll() is None:
         return True
+    # R170c：进程活着但不 READY——杀掉旧进程再重 spawn（上次 health 超时残留会占住端口）
+    if _PROC and _PROC.poll() is None:
+        _PROC.terminate()
+        try:
+            _PROC.wait(timeout=5)
+        except Exception:
+            _PROC.kill()
     port = os.environ.get("DSPORT_AI_SIDECAR_PORT", "")
     if not port or not os.environ.get("DSPORT_AI_KEY"):
         return False          # 未配置 AI（无 key / 无端口）→ 功能静默降级
@@ -94,7 +101,7 @@ def ensure_sidecar():
     _PROC = subprocess.Popen([node_bin, os.path.join(sdir, "agent.mjs")], cwd=sdir, env=env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     _STARTED_AT = time.time()
-    deadline = time.time() + 20
+    deadline = time.time() + 30
     while time.time() < deadline:
         if _PROC.poll() is not None:
             return False
