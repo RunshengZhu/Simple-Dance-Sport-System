@@ -121,6 +121,11 @@ def ensure_sidecar():
             with urllib.request.urlopen(req, timeout=2) as r:
                 if r.status == 200:
                     _READY = True
+                    # R170c 预热：强制 pi SDK 加载（首次 createAgentSession 冷启动 >30s）
+                    try:
+                        sidecar_create("_warmup_" + str(int(time.time())), "")
+                    except Exception:
+                        pass
                     return True
         except Exception:
             pass
@@ -138,7 +143,7 @@ def sidecar_create(session_id, system_text):
     req = urllib.request.Request(_sidecar_url("/session/create"), method="POST")
     req.add_header("Content-Type", "application/json")
     req.add_header("X-Sidecar-Token", _TOKEN)
-    with urllib.request.urlopen(req, data=json.dumps(body).encode(), timeout=30) as r:
+    with urllib.request.urlopen(req, data=json.dumps(body).encode(), timeout=120) as r:
         return json.loads(r.read())
 
 
