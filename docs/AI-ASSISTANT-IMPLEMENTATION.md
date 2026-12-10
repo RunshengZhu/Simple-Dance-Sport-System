@@ -137,3 +137,48 @@ description: 赛事筹备助手的总入口：判断意图，选择且仅选择�
 2. 写工具清单是否要「比赛日写操作」——本版明确排除，若 MVP 演示需要发布动作，单独点名加
    `publish_event`(W, confirm)；
 3. npm registry 在生产机的可达性（部署时实测；不通则本地 `npm ci` 后整目录 rsync）。
+
+---
+
+## 11. v5 架构（R171 实施版）：官方 pi-web-ui 浏览器 Agent
+
+v4 的 Node sidecar（pi SDK 会话在服务端、自研 ndjson UI 协议）在真机验证中暴露两类问题：
+自研流式 UI 难以覆盖 pi 的全部消息帧（thinking/工具调用/错误），且 sidecar 冷启动与
+会话生命周期维护复杂。v5 直接采用 pi 官方 Web 组件栈，**Agent 跑在浏览器里**：
+
+```
+浏览器（管理页抽屉 iframe：/static/ai-frame.html）
+├─ 官方 <agent-interface>（@mariozechner/pi-web-ui，thinking 块/工具卡/流式/markdown 全官方渲染）
+├─ pi Agent（@mariozechner/pi-agent-core）
+│   ├─ streamFn = streamProxy → POST /api/stream（同源 cookie 鉴权）
+│   └─ tools[].execute → POST /api/ai/tool（服务端钳制执行）
+└─ 产物：static/ai-ui.bundle.js（esbuild，1033KB）+ ai-ui.css（构建：ai-agent/ui/build.mjs）
+
+FastAPI
+├─ GET  /api/ai/bootstrap — router skill + 赛事快照的 system_prompt + 按身份过滤的工具目录
+├─ POST /api/stream — 反代 127.0.0.1:$DSPORT_AI_PROXY_PORT/api/stream（llm-proxy，持 key）
+└─ POST /api/ai/tool — dispatch_tool（comp_id 钳制 / confirm 门 / _audit 不变）
+
+ai-agent/llm-proxy.mjs（Node，~130 行，仅运行时依赖 @mariozechner/pi-ai）
+└─ POST /api/stream：环回 + 令牌互证 → pi-ai streamSimple(bigmodel) →
+   逐行 "data: {事件}"（按 streamProxy 协议剥离 partial 字段），模型 id 白名单
+```
+
+四层架构保留：router skill 即 systemPrompt；playbook/skill 经 select_playbook 返回操作要点
+（可选引导，不再是工具闸门——工具按身份常驻可见，模型直接调用最可靠）；tools 全部沿用。
+
+踩坑记录（复现时注意）：
+- pi-web-ui 组件 renderRoot 是 **light DOM**（createRenderRoot(){return this}）→ 样式必须
+  独立 iframe 文档承载，直接嵌入宿主页会被 Tailwind 全量污染。
+- lit `@property` 按引用比较，而 pi-agent-core 对 `state.messages` 原地 push → 界面永不刷新；
+  客户端需订阅事件后复制数组换引用。
+- `<markdown-block>` 由 artifacts 链注册；深度 import 组件时必须补
+  `import "@mariozechner/mini-lit/dist/MarkdownBlock.js"`（CodeBlock 同理）。
+- streamProxy 响应为逐行 `data: {json}`（非 SSE 空行分隔），事件需按
+  ProxyAssistantMessageEvent 剥离 partial/toolCall/message 字段。
+- 模型在多轮失败后会带着污染上下文反复确认；服务端 guide 应写明「一次调用生成全部组合」、
+  「勿凭记忆编造 id」等硬约束，配合工具端防呆（NO_DATA）纠偏。
+
+验收（R171 浏览器 + 真实 LLM 全链路）：总管理员 AI 创建赛事 → 赛事管理员 AI 批量设项
+（{组别}×{舞种} 一次 6 项）→ AI 开放报名 → 公开报名 → AI 审核通过 + 编入正式名单，
+DB 全量断言通过；L1 141 passed。
