@@ -7568,9 +7568,9 @@ def _ai_rate_ok(actor):
     return win[1] <= RATE_AI[0]
 
 
-@app.post("/api/ai/chat")
-async def api_ai_chat(request: Request):
-    """AI 助手会话（仅管理员）：sidecar 中继 + 赛事上下文快照逐轮注入。SSE 逐行事件。"""
+@app.get("/api/ai/bootstrap")
+async def api_ai_bootstrap(request: Request):
+    """AI 助手浏览器端初始化（仅管理员）：router skill + 快照的 system_prompt 与工具目录。"""
     s = require_admin(request)
     comp = _current_competition(request)
     ca = _compadmin(request)
@@ -7580,64 +7580,64 @@ async def api_ai_chat(request: Request):
         raise HTTPException(status_code=400, detail="无激活赛事")
     if ca and comp and ca["comp_id"] != comp["id"]:
         raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
+    from server import ai as ai_assistant
+    return ai_assistant.bootstrap_payload(comp, _actor_name(s), is_total_admin)
+
+
+@app.post("/api/stream")
+async def api_ai_stream(request: Request):
+    """LLM 流代理（仅管理员）：浏览器 pi Agent 的 streamProxy 落点，反代 llm-proxy。"""
+    s = require_admin(request)
     actor = _actor_name(s)
     if not _ai_rate_ok(actor):
         raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试")
     from server import ai as ai_assistant
-    if not ai_assistant.ensure_sidecar():
-        raise HTTPException(status_code=503, detail="AI 助手暂不可用（sidecar 未就绪，检查 DSPORT_AI_* 配置）")
-    body = await request.json()
-    message = str(body.get("message") or "").strip()[:4000]
-    page = str(body.get("page") or "")[:40]
-    if not message:
-        raise HTTPException(status_code=400, detail="消息不能为空")
-    session_id = str(body.get("session_id") or "")
-    _clamp_cid = comp["id"] if comp else 0
-    if not ai_assistant.session_belongs(session_id, _clamp_cid, actor):
-        session_id = ai_assistant.new_session_id(_clamp_cid, actor)
-    conn = db.get_db()
-    snap_text = ""
-    if comp:
-        try:
-            snapshot = ai_assistant.dispatch_tool("comp_snapshot", {}, comp["id"], actor)["data"]
-            snap_text = "【当前赛事（实测）】" + json.dumps(snapshot, ensure_ascii=False)
-        except Exception:
-            pass
-    elif is_total_admin:
-        snap_text = "【当前状态】暂无激活赛事——可用 create_competition 工具创建。"
-    full_message = (snap_text + "\n\n" if snap_text else "") + message
-    ai_assistant.ensure_session(session_id, is_total_admin)   # 首次使用装载 pi 会话
-    _audit(actor, "ai_chat", "comp:%d" % comp["id"] if comp else "no-comp", page, _client_ip(request))
+    if not ai_assistant.ensure_proxy():
+        raise HTTPException(status_code=503, detail="AI 助手暂不可用（检查 DSPORT_AI_* 配置）")
+    body = await request.body()
+    if len(body) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="payload 过大")
+    comp = _current_competition(request)
+    _audit(actor, "ai_chat", "comp:%d" % comp["id"] if comp else "no-comp",
+           "stream len=%d" % len(body), _client_ip(request))
+    import urllib.request as _ur
 
-    def _event_stream():
-        # 同步生成器：Starlette 自动放线程池迭代（sidecar ndjson 为阻塞读）。
-        # 任何异常都收敛为 degraded 结束事件，不留悬挂流。
+    def _relay():
+        # 同步生成器：Starlette 自动放线程池迭代（上游为阻塞 ndjson 读）。
+        req = _ur.Request(ai_assistant._proxy_url("/api/stream"), data=body, method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("X-Proxy-Token", ai_assistant.proxy_token())
         try:
-            for evt in ai_assistant.sidecar_chat_stream(session_id, full_message):
-                yield "data: " + json.dumps(evt, ensure_ascii=False) + "\n\n"
+            with _ur.urlopen(req, timeout=300) as r:
+                while True:
+                    chunk = r.read(4096)
+                    if not chunk:
+                        break
+                    yield chunk
         except Exception as e:
-            yield "data: " + json.dumps({"type": "done", "text": "", "degraded": True,
-                                          "error": str(e)[:200]}, ensure_ascii=False) + "\n\n"
-        yield "event: end\ndata: {}\n\n"
+            yield ("data: " + json.dumps({"type": "error", "reason": "error",
+                                          "errorMessage": str(e)[:200]}) + "\n").encode()
 
-    return StreamingResponse(_event_stream(), media_type="text/event-stream",
+    return StreamingResponse(_relay(), media_type="text/plain; charset=utf-8",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.post("/api/ai/tool")
 async def api_ai_tool(request: Request):
-    """sidecar 工具回调（仅本机 + 令牌互证）：comp_id 自会话钳制，写操作统一审计。"""
-    from server import ai as ai_assistant
-    if request.headers.get("x-sidecar-token") != ai_assistant.current_token():
+    """AI 工具执行（仅管理员，浏览器 Agent 回调）：comp_id 钳制，写操作统一审计。"""
+    s = require_admin(request)
+    if request.headers.get("x-requested-with") != "ai-assistant":
         raise HTTPException(status_code=403, detail="forbidden")
-    cli = request.client
-    if cli and cli.host not in ("127.0.0.1", "::1"):
-        raise HTTPException(status_code=403, detail="forbidden")
+    comp = _current_competition(request)
+    ca = _compadmin(request)
+    is_total_admin = ca is None
+    if not comp and not is_total_admin:
+        raise HTTPException(status_code=400, detail="无激活赛事")
+    if ca and comp and ca["comp_id"] != comp["id"]:
+        raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
     body = await request.json()
-    sid = str(body.get("session_id") or "")
-    m = re.match(r"^(\d+):", sid)
-    if not m:
-        raise HTTPException(status_code=400, detail="bad session")
-    comp_id = int(m.group(1))
-    return ai_assistant.dispatch_tool(str(body.get("tool") or ""), body.get("args") or {},
-                                      comp_id, "AI助手", audit_fn=_audit, ip=_client_ip(request))
+    from server import ai as ai_assistant
+    return ai_assistant.dispatch_tool(str(body.get("name") or ""), body.get("args") or {},
+                                      comp["id"] if comp else 0, _actor_name(s),
+                                      audit_fn=_audit, ip=_client_ip(request),
+                                      is_total_admin=is_total_admin)

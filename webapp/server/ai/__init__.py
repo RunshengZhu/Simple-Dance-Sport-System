@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""AI 助手包：四层数据 + 工具执行 + pi sidecar 生命周期管理（v4 方案）。
+"""AI 助手包（R171 浏览器 Agent 架构）。
 
-- 数据层（catalog）：playbooks / skills 的 Markdown 装载、Router、剧本激活；
-- 工具层（tools）：只读 + 筹备写工具，comp_id 钳制、类型化错误、confirm 门；
-- sidecar（本模块）：pi agent Node 子进程拉起 / 健康 / chat 中继（业务在 Python 侧执行）。
+- UI：官方 pi-web-ui <agent-interface>（ai-agent/ui 构建为 static/ai-ui.bundle.js）；
+- Agent：pi-agent-core 在浏览器运行，LLM 流量经 /api/stream 反代到本模块拉起的
+  ai-agent/llm-proxy.mjs（pi-ai streamSimple → bigmodel，key 不出服务端）；
+- 工具：服务端执行（dispatch_tool：comp_id 钳制 / confirm 门 / 审计），浏览器 fetch 回调 /api/ai/tool；
+- bootstrap：router skill + 当前赛事快照组装 system_prompt，工具目录按身份过滤下发。
 """
 import json
 import os
-import shutil
 import subprocess
 import time
-import urllib.error
 import urllib.request
 
 from server import db
@@ -22,8 +22,6 @@ _PROC = None
 _READY = False
 _TOKEN = ""
 _PORT = 0
-_CALLBACK_BASE = ""
-_STARTED_AT = 0.0
 
 
 def _server_root():
@@ -46,141 +44,67 @@ def _sidecar_dir():
     return candidates[0]
 
 
-def _agent_dir():
-    return os.environ.get("DSPORT_AI_AGENT_DIR",
-                          os.path.join(_sidecar_dir(), "config"))
+def _proxy_port():
+    raw = os.environ.get("DSPORT_AI_PROXY_PORT") or os.environ.get("DSPORT_AI_SIDECAR_PORT") or ""
+    return raw.strip()
 
 
-def _write_config(router_text):
-    """生成 sidecar 运行配置：models.json（含 key，0600）/ SYSTEM.md / tool-catalog.json。"""
-    cfg = _agent_dir()
-    os.makedirs(cfg, exist_ok=True)
-    models = {"providers": {"bigmodel": {
-        "baseUrl": os.environ.get("DSPORT_AI_BASE", "https://open.bigmodel.cn/api/paas/v4"),
-        "api": "openai-completions",
-        "apiKey": os.environ.get("DSPORT_AI_KEY", ""),
-        "models": [{"id": os.environ.get("DSPORT_AI_MODEL", "glm-4.7-flashx")},
-                   {"id": "glm-4.7-flash"}],
-    }}}
-    with open(os.path.join(cfg, "models.json"), "w", encoding="utf-8") as f:
-        json.dump(models, f, ensure_ascii=False, indent=1)
-    os.chmod(os.path.join(cfg, "models.json"), 0o600)
-    persona = "\n".join([
-        "你是体育舞蹈赛事筹备助手，服务对象是赛事管理员（总管理员与绑定本赛事的赛事管理员）。",
-        "当前赛事与管理员身份由系统在会话上下文注入，你只能查看与修改当前赛事的数据。",
-        "", router_text,
-    ])
-    with open(os.path.join(cfg, "SYSTEM.md"), "w", encoding="utf-8") as f:
-        f.write(persona)
-    with open(os.path.join(cfg, "tool-catalog.json"), "w", encoding="utf-8") as f:
-        json.dump(catalog.skill_catalog_for_sidecar(), f, ensure_ascii=False, indent=1)
+def _proxy_url(path):
+    return "http://127.0.0.1:%d%s" % (_PORT, path)
 
 
-def ensure_sidecar():
-    """拉起 pi sidecar 子进程（幂等）。返回 True=就绪；False=未配置或启动失败。"""
-    global _PROC, _READY, _TOKEN, _PORT, _CALLBACK_BASE, _STARTED_AT
+def ensure_proxy():
+    """拉起 llm-proxy 子进程（幂等）。返回 True=就绪；False=未配置或启动失败。"""
+    global _PROC, _READY, _TOKEN, _PORT
     if _READY and _PROC and _PROC.poll() is None:
         return True
-    # R170c：进程活着但不 READY——杀掉旧进程再重 spawn（上次 health 超时残留会占住端口）
-    if _PROC and _PROC.poll() is None:
+    if _PROC and _PROC.poll() is None:      # 残留进程先清（可能占用端口）
         _PROC.terminate()
         try:
             _PROC.wait(timeout=5)
         except Exception:
             _PROC.kill()
-    port = os.environ.get("DSPORT_AI_SIDECAR_PORT", "")
+    port = _proxy_port()
     if not port or not os.environ.get("DSPORT_AI_KEY"):
         return False          # 未配置 AI（无 key / 无端口）→ 功能静默降级
     _PORT = int(port)
-    _TOKEN = os.environ.get("DSPORT_AI_SIDECAR_TOKEN") or \
-        os.urandom(16).hex()
-    _CALLBACK_BASE = os.environ.get("DSPORT_AI_CALLBACK_BASE",
-                                    "http://127.0.0.1:" + os.environ.get("DSPORT_PORT", "8321"))
-    _write_config(catalog.router_skill_text())
+    _TOKEN = os.environ.get("DSPORT_AI_SIDECAR_TOKEN") or os.urandom(16).hex()
 
     sdir = _sidecar_dir()
     node_bin = os.environ.get("DSPORT_NODE", "node")
-    if not os.path.isfile(os.path.join(sdir, "node_modules", "@earendil-works", "pi-coding-agent", "package.json")):
+    if not os.path.isfile(os.path.join(sdir, "node_modules", "@mariozechner", "pi-ai", "package.json")):
         return False          # 依赖未安装（部署接线完成前静默降级）
     env = dict(os.environ,
-               DSPORT_AI_SIDECAR_PORT=str(_PORT),
-               DSPORT_AI_SIDECAR_TOKEN=_TOKEN,
-               DSPORT_AI_AGENT_DIR=_agent_dir(),
-               DSPORT_AI_TOOL_CATALOG=os.path.join(_agent_dir(), "tool-catalog.json"),
-               DSPORT_AI_CALLBACK_BASE=_CALLBACK_BASE)
-    _PROC = subprocess.Popen([node_bin, os.path.join(sdir, "agent.mjs")], cwd=sdir, env=env,
+               DSPORT_AI_PROXY_PORT=str(_PORT),
+               DSPORT_AI_PROXY_TOKEN=_TOKEN)
+    _PROC = subprocess.Popen([node_bin, os.path.join(sdir, "llm-proxy.mjs")], cwd=sdir, env=env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    _STARTED_AT = time.time()
-    deadline = time.time() + 30
+    deadline = time.time() + 10
     while time.time() < deadline:
         if _PROC.poll() is not None:
             return False
         try:
-            req = urllib.request.Request(_sidecar_url("/health"))
-            req.add_header("X-Sidecar-Token", _TOKEN)
+            req = urllib.request.Request(_proxy_url("/health"))
+            req.add_header("X-Proxy-Token", _TOKEN)
             with urllib.request.urlopen(req, timeout=2) as r:
                 if r.status == 200:
                     _READY = True
-                    # R170c 预热：强制 pi SDK 加载（首次 createAgentSession 冷启动 >30s）
-                    try:
-                        sidecar_create("_warmup_" + str(int(time.time())), "")
-                    except Exception:
-                        pass
                     return True
         except Exception:
             pass
-        time.sleep(0.4)
+        time.sleep(0.3)
     return False
 
 
-def _sidecar_url(path):
-    return "http://127.0.0.1:%d%s" % (_PORT, path)
+def proxy_token():
+    return _TOKEN
 
 
-def sidecar_create(session_id, system_text):
-    body = {"session_id": session_id, "system": system_text,
-            "initial_active": ["select_playbook"]}
-    req = urllib.request.Request(_sidecar_url("/session/create"), method="POST")
-    req.add_header("Content-Type", "application/json")
-    req.add_header("X-Sidecar-Token", _TOKEN)
-    with urllib.request.urlopen(req, data=json.dumps(body).encode(), timeout=120) as r:
-        return json.loads(r.read())
-
-
-def sidecar_chat_stream(session_id, message):
-    """转发一轮对话；逐行产出 pi 事件（dict）。网络异常按降级处理（yield done degraded）。"""
-    req = urllib.request.Request(_sidecar_url("/chat"), method="POST")
-    req.add_header("Content-Type", "application/json")
-    req.add_header("X-Sidecar-Token", _TOKEN)
-    body = json.dumps({"session_id": session_id, "message": message}).encode()
-    try:
-        with urllib.request.urlopen(req, data=body, timeout=180) as r:
-            for raw in r:
-                line = raw.decode("utf-8", "replace").strip()
-                if line:
-                    try:
-                        yield json.loads(line)
-                    except ValueError:
-                        pass
-    except Exception as e:
-        yield {"type": "done", "text": "", "degraded": True, "error": str(e)[:200]}
-
-
-def sidecar_reset(session_id):
-    try:
-        req = urllib.request.Request(_sidecar_url("/session/reset"), method="POST")
-        req.add_header("Content-Type", "application/json")
-        req.add_header("X-Sidecar-Token", _TOKEN)
-        urllib.request.urlopen(req, data=json.dumps({"session_id": session_id}).encode(), timeout=10)
-    except Exception:
-        pass
-
-
-def shutdown_sidecar():
+def shutdown_proxy():
     global _PROC, _READY
     if _PROC and _PROC.poll() is None:
         try:
-            _PROC.send_signal(signal.SIGTERM)
+            _PROC.terminate()
             _PROC.wait(timeout=5)
         except Exception:
             try:
@@ -195,26 +119,34 @@ def dispatch_tool(name, args, comp_id, actor, audit_fn=None, ip="", is_total_adm
                                    is_total_admin=is_total_admin)
 
 
-# ---- 会话管理（FastAPI 端点使用） ----
-_CREATED = set()
+def bootstrap_payload(comp, actor, is_total_admin):
+    """浏览器端初始化数据：模型 id / system_prompt（router skill + 快照）/ 工具目录。"""
+    tools = []
+    for t in tools_mod.TOOLS:
+        if t.get("total_admin_only") and not is_total_admin:
+            continue
+        tools.append({"name": t["name"], "label": t["description"][:24],
+                      "description": t["description"], "parameters": t["schema"]})
+    # 工具常驻可见（按身份过滤后的全部）：模型直接调用最可靠；
+    # select_playbook 保留为可选的剧本指引（多步任务的操作要点），不再是工具闸门。
+    initial = [t["name"] for t in tools]
 
-
-def current_token():
-    return _TOKEN
-
-
-def new_session_id(comp_id, actor):
-    import uuid
-    return "%d:%s:%s" % (comp_id, actor, uuid.uuid4().hex[:12])
-
-
-def session_belongs(session_id, comp_id, actor):
-    return bool(session_id) and session_id.startswith("%d:%s:" % (comp_id, actor))
-
-
-def ensure_session(session_id, is_total_admin=True):
-    """会话首次使用时装载（system = router skill 全文；快照按轮次随消息注入）。"""
-    if session_id in _CREATED:
-        return
-    sidecar_create(session_id, catalog.router_skill_text(is_total_admin))
-    _CREATED.add(session_id)
+    persona = "\n".join([
+        "你是体育舞蹈赛事筹备助手，服务对象是赛事管理员（总管理员与绑定本赛事的赛事管理员）。",
+        "当前赛事与管理员身份由系统在会话上下文注入，你只能查看与修改当前赛事的数据。",
+        "", catalog.router_skill_text(is_total_admin),
+    ])
+    if comp:
+        try:
+            snap = dispatch_tool("comp_snapshot", {}, comp["id"], actor)["data"]
+            persona += "\n\n【当前赛事（实测）】" + json.dumps(snap, ensure_ascii=False)[:2000]
+        except Exception:
+            pass
+    elif is_total_admin:
+        persona += "\n\n【当前状态】暂无激活赛事——可用 create_competition 工具创建。"
+    return {
+        "model": os.environ.get("DSPORT_AI_MODEL", "glm-4.7-flashx"),
+        "system_prompt": persona,
+        "tools": tools,
+        "initial_tools": initial,
+    }

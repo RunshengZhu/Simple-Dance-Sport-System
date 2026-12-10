@@ -252,23 +252,31 @@ def tool_projects_batch_generate(conn, comp_id, actor, groups=None, name_tpl="",
     names = {r["name"] for r in db.rows(conn.execute(
         "SELECT name FROM projects WHERE competition_id=?", (comp_id,)))}
     dances_s = ",".join(dict.fromkeys(x.strip() for x in re.split("[,，]", dances or "") if x.strip()))[:200]
+    dance_list = [x.strip() for x in re.split("[,，]", dances or "") if x.strip()]
     created, skipped = [], []
     nxt = 1
     while str(nxt) in codes:
         nxt += 1
+    tpl = str(name_tpl or "").strip()
     for grp in groups:
-        name = str(name_tpl or "").replace("{组别}", grp).strip()[:60] or (grp + "项目")
-        if name in names:
-            skipped.append({"name": name, "reason": "同名已存在"})
-            continue
-        while str(nxt) in codes:
-            nxt += 1
-        code = str(nxt); nxt += 1
-        codes.add(code); names.add(name)
-        conn.execute("INSERT INTO projects(competition_id, code, name, dances, category, is_group, pform, note) "
-                     "VALUES(?,?,?,?,?,?,?,?)",
-                     (comp_id, code, name, dances_s, grp, 1 if pform == "group" else 0, pform, str(note or "")[:200]))
-        created.append({"code": code, "name": name, "pform": pform, "dances": dances_s})
+        # {舞种} 占位：按 dances 列表展开为 组别×舞种 组合；否则每组一项
+        variants = dance_list if "{舞种}" in tpl else [None]
+        for d in variants:
+            name = tpl.replace("{组别}", grp)
+            if d is not None:
+                name = name.replace("{舞种}", d)
+            name = name.strip()[:60] or (grp + (d or "") + "项目")
+            if name in names:
+                skipped.append({"name": name, "reason": "同名已存在"})
+                continue
+            while str(nxt) in codes:
+                nxt += 1
+            code = str(nxt); nxt += 1
+            codes.add(code); names.add(name)
+            conn.execute("INSERT INTO projects(competition_id, code, name, dances, category, is_group, pform, note) "
+                         "VALUES(?,?,?,?,?,?,?,?)",
+                         (comp_id, code, name, dances_s, grp, 1 if pform == "group" else 0, pform, str(note or "")[:200]))
+            created.append({"code": code, "name": name, "pform": pform, "dances": dances_s})
     if not created:
         raise ToolError("ALREADY_EXISTS", "没有可生成的项目（全部同名跳过）")
     conn.commit()
@@ -287,6 +295,13 @@ def tool_review_registrations(conn, comp_id, actor, ids=None, action="", confirm
                         "然后带 confirm=true 重新调用" % action)
     qmarks = ",".join("?" * len(want))
     st_map = {"approve": "approved", "reject": "rejected", "pending": "pending"}
+    exists = {int(r["id"]) for r in db.rows(conn.execute(
+        "SELECT id FROM registrations WHERE competition_id=? AND id IN (%s)" % qmarks, (comp_id, *want)))}
+    missing = [x for x in want if int(x) not in exists]
+    if missing:
+        raise ToolError("NO_DATA",
+                        "id %s 不存在于本赛事（请先用 registrations_list 获取当前待审 id，勿凭记忆编造 id）"
+                        % ",".join(str(x) for x in missing))
     conn.execute("UPDATE registrations SET status=?, review_note=?, reviewed_at=datetime('now','localtime') "
                  "WHERE competition_id=? AND id IN ({0})".format(qmarks),
                  (st_map[action], str(review_note or "")[:200], comp_id) + tuple(want))
@@ -541,7 +556,7 @@ def _reg_tools():
          "project_delete 是写操作：先向用户复述将删除的项目与场次，取得同意后以 confirm=true 调用"),
         ("projects_batch_generate", "project-mgmt", True, False, tool_projects_batch_generate,
          {"type": "object", "properties": {"groups": {"type": "array", "items": {"type": "string"}, "description": "组别列表，如 [\"新人组\",\"标准组\"]"},
-                                            "name_tpl": {"type": "string", "description": "名称模板，含 {组别} 占位，如 \"{组别}华尔兹单项\""},
+                                            "name_tpl": {"type": "string", "description": "名称模板，可含 {组别} 与 {舞种} 占位（含 {舞种} 时按 dances 展开为组别×舞种），如 \"{组别}{舞种}单项\""},
                                             "dances": {"type": "string", "description": "舞种，逗号分隔"},
                                             "pform": {"type": "string", "description": "single/double/group"},
                                             "note": {"type": "string"}},

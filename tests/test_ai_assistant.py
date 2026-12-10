@@ -25,13 +25,16 @@ db_module.init_db()
 _SESSIONS = {}
 
 
-def req(method, path, json=None, role=None, raw=None):
+def req(method, path, json=None, role=None, raw=None, xw=False):
     headers = {}
     token = _SESSIONS.get(role)
     if token:
         headers["Cookie"] = "session=" + token
     if raw is not None:
         headers["Content-Type"] = "text/csv; charset=utf-8"
+    if xw:
+        headers["X-Requested-With"] = "ai-assistant"
+        headers["Content-Type"] = "application/json"
 
     async def _run():
         transport = httpx.ASGITransport(app=app_module.app)
@@ -135,53 +138,64 @@ def test_comp_id_clamped_from_session(env):
     assert out["ok"] is True and out["data"]["total"] == 2
 
 
-# ------------------------------------------------ 端点权限与中继
+# ------------------------------------------------ 端点权限与初始化
 
-def test_chat_endpoints_auth(env):
-    assert req("POST", "/api/ai/chat", json={"message": "hi"}).status_code == 401
+def test_endpoints_auth(env):
+    """未登录 401；检录员不得使用；工具端点须带 X-Requested-With。"""
+    assert req("GET", "/api/ai/bootstrap").status_code == 401
+    assert req("POST", "/api/stream", json={}).status_code == 401
+    assert req("POST", "/api/ai/tool", json={"name": "comp_snapshot", "args": {}}).status_code == 401
     _login("marshal", {"role": "marshal", "password": "marshal123"})
-    r = req("POST", "/api/ai/chat", json={"message": "hi"}, role="marshal")
-    assert r.status_code in (401, 403), "检录员不得使用 AI 助手"
+    assert req("GET", "/api/ai/bootstrap", role="marshal").status_code in (401, 403)
+    # 已登录但缺防伪头 → 403
+    r = req("POST", "/api/ai/tool", json={"name": "comp_snapshot", "args": {}}, role="admin")
+    assert r.status_code == 403
 
 
-def test_chat_relay_with_stub_sidecar(env, monkeypatch):
-    """sidecar 打桩：验证中继事件流与 session 透传（不依赖真实 LLM/Node）。"""
-    seen = {}
-
-    def fake_chat(session_id, message):
-        seen["session_id"] = session_id
-        seen["message"] = message
-        yield {"type": "delta", "text": "报名共 2 条（实测）"}
-        yield {"type": "tool", "names": ["reg_stats"]}
-        yield {"type": "done", "text": "报名共 2 条（实测）", "degraded": False}
-
-    monkeypatch.setattr(ai_mod, "sidecar_chat_stream", fake_chat)
-    monkeypatch.setattr(ai_mod, "ensure_sidecar", lambda: True)
-    monkeypatch.setattr(ai_mod, "ensure_session", lambda sid, tat=True: seen.setdefault("created", sid))
-
-    async def _run():
-        transport = httpx.ASGITransport(app=app_module.app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-            return await c.post("/api/ai/chat", json={"message": "报名有多少", "page": "registrations"},
-                                headers={"Cookie": "session=" + _SESSIONS["admin"]})
-
-    r = asyncio.run(_run())
-    assert r.status_code == 200
-    assert "text/event-stream" in r.headers.get("content-type", "")
-    body = r.text
-    assert "报名共 2 条" in body and "event: end" in body
-    assert seen["session_id"].startswith("%d:admin:" % env["cid"])
-    assert "报名有多少" in seen["message"] and "实测" in seen["message"]   # 快照注入
+def test_bootstrap_payload_shape(env):
+    payload = ai_mod.bootstrap_payload(
+        {"id": env["cid"], "name": "R170 AI 赛"}, "总管理员", is_total_admin=True)
+    names = [t["name"] for t in payload["tools"]]
+    assert "select_playbook" in names and "comp_snapshot" in names
+    assert "create_competition" in names, "总管理员应可拿到 create_competition"
+    assert payload["initial_tools"] == [n for n in names if n != "create_competition"] or \
+        set(payload["initial_tools"]) <= set(names)
+    assert "当前赛事" in payload["system_prompt"] and "实测" in payload["system_prompt"]
+    # 每个工具带浏览器端所需的 parameters schema（无参工具允许空 dict）
+    for t in payload["tools"]:
+        assert isinstance(t["parameters"], dict), t["name"]
+        assert t["description"], t["name"]
 
 
-def test_sidecar_absent_degrades(env, monkeypatch):
-    monkeypatch.setattr(ai_mod, "ensure_sidecar", lambda: False)
-    r = req("POST", "/api/ai/chat", json={"message": "hi"}, role="admin")
+def test_bootstrap_compadmin_visibility(env):
+    """赛事管理员：拿到全部普通工具，但看不到 total_admin_only 的 create_competition。"""
+    payload = ai_mod.bootstrap_payload(
+        {"id": env["cid"], "name": "R170 AI 赛"}, "aitest", is_total_admin=False)
+    names = [t["name"] for t in payload["tools"]]
+    assert "create_competition" not in names, "compadmin 不得见 create_competition"
+    assert "project_create" in names
+
+
+def test_stream_absent_degrades(env, monkeypatch):
+    monkeypatch.setattr(ai_mod, "ensure_proxy", lambda: False)
+    r = req("POST", "/api/stream", json={"model": {"id": "x"}, "context": {}, "options": {}}, role="admin")
     assert r.status_code == 503
 
 
-def test_ai_tool_internal_endpoint(env):
-    # 无令牌 403
-    r = req("POST", "/api/ai/tool", json={"session_id": "%d:AI助手:x" % env["cid"],
-                                          "tool": "comp_snapshot", "args": {}})
-    assert r.status_code == 403
+def test_ai_tool_endpoint_via_cookie(env):
+    """浏览器 Agent 回调形态：cookie + 防伪头；comp_id 由端点钳制（伪造 args 无效）。"""
+    r = req("POST", "/api/ai/tool", json={"name": "reg_stats", "args": {"comp_id": 999, "evil": 1}},
+            role="admin", xw=True)
+    assert r.status_code == 200
+    out = r.json()
+    assert out["ok"] is True and out["data"]["total"] >= 0
+    # select_playbook 经端点走通：信封含 guide/activate
+    r = req("POST", "/api/ai/tool", json={"name": "select_playbook", "args": {"playbook": "setup-projects"}},
+            role="admin", xw=True)
+    out = r.json()
+    assert out["ok"] is True and "project_create" in out["activate"]
+    # compadmin 越权调 total_admin_only 工具 → FORBIDDEN
+    r = req("POST", "/api/ai/tool", json={"name": "create_competition", "args": {"name": "x"}},
+            role="admin", xw=True)   # admin 是总管理员——改为直接 dispatch 校验
+    out2 = ai_mod.dispatch_tool("create_competition", {"name": "x"}, env["cid"], "aitest", is_total_admin=False)
+    assert out2["ok"] is False and out2["error"]["code"] == "FORBIDDEN"

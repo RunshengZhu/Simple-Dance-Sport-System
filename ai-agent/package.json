@@ -1,11 +1,20 @@
 {
-  "name": "dancesport-ai-sidecar",
-  "version": "0.1.0",
+  "name": "dancesport-ai-assistant",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "体育舞蹈评分系统 AI 助手 sidecar：pi agent 基础生命周期（会话/循环/LLM 调用/流式）",
+  "description": "体育舞蹈评分系统 AI 助手：llm-proxy（pi-ai → bigmodel，运行时）+ ui/（pi-web-ui 浏览器 bundle，构建期）",
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "0.74.2",
+    "@mariozechner/pi-ai": "0.73.1"
+  },
+  "devDependencies": {
+    "@mariozechner/mini-lit": "0.2.1",
+    "@mariozechner/pi-agent-core": "0.73.1",
+    "@mariozechner/pi-web-ui": "0.73.1",
+    "esbuild": "0.28.2",
     "typebox": "^1.4.8"
+  },
+  "scripts": {
+    "build:ui": "node ui/build.mjs"
   }
 }
