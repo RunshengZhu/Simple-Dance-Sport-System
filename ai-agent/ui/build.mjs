@@ -55,4 +55,17 @@ const css = fs.readFileSync(cssSrc, "utf-8").replace(/@font-face\s*\{[^}]*url\(f
 fs.writeFileSync(cssDst, css);
 
 const kb = (result.metafile) ? Math.round(fs.statSync(outfile).size / 1024) : 0;
-console.log("[build] bundle %d KB → %s；css → %s", kb, outfile, cssDst);
+
+// R41 约定：静态引用必须带 ?v= 版本参数（生产 max-age=86400 长缓存）。
+// 以 bundle 内容 hash 作为版本，写入 ai-frame.html 的引用——改版即换 URL，缓存天然失效。
+const crypto = await import("node:crypto");
+const ver = crypto.createHash("sha256").update(fs.readFileSync(outfile)).digest("hex").slice(0, 10);
+const frameSrc = path.join(root, "..", "..", "webapp", "server", "static", "ai-frame.html");
+if (fs.existsSync(frameSrc)) {
+  let html = fs.readFileSync(frameSrc, "utf-8");
+  html = html
+    .replace(/ai-ui\.bundle\.js(\?v=[a-f0-9]+)?/, "ai-ui.bundle.js?v=" + ver)
+    .replace(/ai-ui\.css(\?v=[a-f0-9]+)?/, "ai-ui.css?v=" + ver);
+  fs.writeFileSync(frameSrc, html);
+}
+console.log("[build] bundle %d KB v=%s → %s；css → %s", kb, ver, outfile, cssDst);

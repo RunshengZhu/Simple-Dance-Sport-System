@@ -17,6 +17,7 @@ const MODEL_IDS = (process.env.DSPORT_AI_MODELS || "glm-4.7-flashx,glm-4.7-flash
 const FALLBACK_IDS = (process.env.DSPORT_AI_FALLBACK || "glm-4.7-flash")
   .split(",").map((s) => s.trim()).filter(Boolean);
 const STREAM_TIMEOUT_MS = parseInt(process.env.DSPORT_AI_STREAM_TIMEOUT_MS || "120000", 10);
+const FIRST_BYTE_MS = parseInt(process.env.DSPORT_AI_FIRST_BYTE_MS || "45000", 10);
 
 function modelById(id) {
   if (!MODEL_IDS.includes(id)) return null;
@@ -123,9 +124,12 @@ const server = http.createServer(async (req, res) => {
 
   // 单次流式调用：成功返回事件迭代终态；失败抛错（供 fallback 切换判断）。
   // markWrite 在首个事件写出到客户端时调用（用于判断「已开始输出，不可换模型」）。
+  // 两段超时：首字节 45s（拥塞快速失败）+ 整体 120s（长回复上限）。
   async function runOnce(mdl, markWrite) {
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(new Error("stream timeout " + (STREAM_TIMEOUT_MS / 1000) + "s")), STREAM_TIMEOUT_MS);
+    const fail = (msg) => abort.abort(new Error(msg));
+    let firstByteTimer = setTimeout(() => fail("首字节超时 " + (FIRST_BYTE_MS / 1000) + "s（模型服务拥塞）"), FIRST_BYTE_MS);
+    let totalTimer = null;
     try {
       const events = streamSimple(mdl, context, {
         apiKey: API_KEY,
@@ -140,6 +144,8 @@ const server = http.createServer(async (req, res) => {
       let any = false;
       for await (const ev of events) {
         any = true;
+        if (firstByteTimer) { clearTimeout(firstByteTimer); firstByteTimer = null; }
+        if (!totalTimer) totalTimer = setTimeout(() => fail("整体超时 " + (STREAM_TIMEOUT_MS / 1000) + "s"), STREAM_TIMEOUT_MS);
         const stripped = stripEvent(ev);
         if (stripped) {
           res.write("data: " + JSON.stringify(stripped) + "\n");
@@ -150,26 +156,32 @@ const server = http.createServer(async (req, res) => {
       }
       return any;                                     // 流意外收尾
     } finally {
-      clearTimeout(timer);
+      if (firstByteTimer) clearTimeout(firstByteTimer);
+      if (totalTimer) clearTimeout(totalTimer);
     }
   }
 
-  // 首选 + 备选依序尝试；只要本轮没产出任何事件（无 start）就换下一个模型，
-  // 一旦已向客户端写出事件则不再切换（中途换模型语义断裂），直接报错收尾。
+  // 首选 + 备选依序尝试，每个模型最多 2 次（拥塞场景下间歇性成功很常见）；
+  // 只要本轮没产出任何事件就换下一个模型/重试，一旦已向客户端写出事件则不再切换，直接报错收尾。
   const candidates = [model, ...FALLBACK_IDS.filter((f) => f !== model.id).map(modelById).filter(Boolean)];
   let wroteAny = false;
   let lastErrMsg = "";
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  outer:
   for (let i = 0; i < candidates.length; i++) {
     const mdl = candidates[i];
-    try {
-      const ok = await runOnce(mdl, () => { wroteAny = true; });
-      if (!ok && !wroteAny) throw new Error("empty stream");
-      try { res.end(); } catch { /* ignore */ }
-      return;
-    } catch (e) {
-      lastErrMsg = String(e && e.message || e).slice(0, 200);
-      console.error("[llm-proxy] model", mdl.id, "failed:", lastErrMsg);
-      if (wroteAny) break;   // 已有部分输出：不切换，直接收尾报错
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const ok = await runOnce(mdl, () => { wroteAny = true; });
+        if (!ok && !wroteAny) throw new Error("empty stream");
+        try { res.end(); } catch { /* ignore */ }
+        return;
+      } catch (e) {
+        lastErrMsg = String(e && e.message || e).slice(0, 200);
+        console.error("[llm-proxy] model", mdl.id, "attempt", attempt, "failed:", lastErrMsg);
+        if (wroteAny) break outer;   // 已有部分输出：不切换，直接收尾报错
+        if (attempt < 2) await sleep(2000);
+      }
     }
   }
   try {

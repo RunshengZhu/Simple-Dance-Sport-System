@@ -85,7 +85,7 @@ def _parse_rate(s: str, default):
 
 RATE_GENERAL = _parse_rate(os.environ.get("DSPORT_RATE_GENERAL", ""), (300, 10))   # 常规页面/接口
 RATE_LOGIN = _parse_rate(os.environ.get("DSPORT_RATE_LOGIN", ""), (30, 60))
-RATE_AI = _parse_rate(os.environ.get("DSPORT_RATE_AI", ""), (30, 60))   # R170 AI 助手会话（按管理员）        # 登录限速（R98d 10→30：比赛日场馆同 IP 下 11 裁判+工作人员集中登录的合法场景；防爆破仍由 api_login 内失败封禁兜底）
+RATE_AI = _parse_rate(os.environ.get("DSPORT_RATE_AI", ""), (60, 60))   # R171d：浏览器 Agent 一轮对话含 N 次 stream，30/min 会误伤工具循环   # R170 AI 助手会话（按管理员）        # 登录限速（R98d 10→30：比赛日场馆同 IP 下 11 裁判+工作人员集中登录的合法场景；防爆破仍由 api_login 内失败封禁兜底）
 MAX_BODY = int(os.environ.get("DSPORT_MAX_BODY", str(220 * 1024 * 1024)))          # 上传保护
 _RATE: dict = {}   # (slot, window_start) -> count（内存态，单 worker；重启即清零）
 

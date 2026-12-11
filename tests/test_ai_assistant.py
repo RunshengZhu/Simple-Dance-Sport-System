@@ -257,3 +257,15 @@ def test_admin_page_context_sync(env):
     r = asyncio.run(get("/events"))
     assert r.status_code == 200
     assert sess()["comp_id"] is None, "回到列表页应清除会话赛事"
+
+
+def test_write_tool_dup_call_guard(env):
+    """同参数写操作 60 秒内重复调用 → DUP_CALL（掐断模型循环重试）。"""
+    out1 = ai_mod.dispatch_tool("settings_update", {"reg_open": True}, env["cid"], "总管理员")
+    assert out1["ok"] is True
+    out2 = ai_mod.dispatch_tool("settings_update", {"reg_open": True}, env["cid"], "总管理员")
+    assert out2["ok"] is False and out2["error"]["code"] == "DUP_CALL"
+    # 读工具不受去重限制
+    out3 = ai_mod.dispatch_tool("comp_snapshot", {}, env["cid"], "总管理员")
+    out4 = ai_mod.dispatch_tool("comp_snapshot", {}, env["cid"], "总管理员")
+    assert out3["ok"] is True and out4["ok"] is True

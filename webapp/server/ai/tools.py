@@ -701,6 +701,23 @@ def dispatch_tool(name, args, comp_id, actor, audit_fn=None, ip="", is_total_adm
     if t.get("total_admin_only") and not is_total_admin:
         return {"ok": False, "error": {"code": "FORBIDDEN", "message": "仅总管理员可用该工具"}}
     raw = dict(args or {})
+    # R171d 防循环：同 (comp, actor, 工具, 参数) 60 秒内重复调用直接拒绝——
+    # 模型偶发在同一任务上循环重试同一工具，靠这个立即反馈打断循环。
+    import time as _t
+    global _TOOL_CALL_MEMO
+    try:
+        _TOOL_CALL_MEMO
+    except NameError:
+        _TOOL_CALL_MEMO = {}
+    key = (comp_id, actor, name, json.dumps(raw, ensure_ascii=False, sort_keys=True)[:400])
+    now = _t.time()
+    for k in [k for k, v in _TOOL_CALL_MEMO.items() if now - v > 60]:
+        _TOOL_CALL_MEMO.pop(k, None)
+    # 仅写工具去重（读工具重复查询合法：数据会变化）——此处位于 try 外，直接返回信封
+    if t.get("write") and _TOOL_CALL_MEMO.get(key):
+        return {"ok": False, "error": {"code": "DUP_CALL",
+                "message": "相同参数的写操作刚刚执行过（实测），请勿重复调用；请基于已有结果继续或向用户汇报"}}
+    _TOOL_CALL_MEMO[key] = now
     args = {k: v for k, v in raw.items() if k in (t["schema"].get("properties") or {})}
     if t["confirm"]:
         args.setdefault("confirm", bool(raw.get("confirm")))   # confirm 不受 schema 声明限制
