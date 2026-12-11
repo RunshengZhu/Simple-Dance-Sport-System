@@ -432,7 +432,11 @@ def tool_settings_update(conn, comp_id, actor, reg_open=None, reg_modes=None, re
         raise ToolError("BAD_ARGS", "没有要修改的设置项")
     conn.execute("UPDATE competitions SET " + ",".join(sets) + " WHERE id=?", vals + [comp_id])
     conn.commit()
-    return tool_settings_get(conn, comp_id, actor)
+    out = tool_settings_get(conn, comp_id, actor)
+    if reg_open:
+        # R171h：开放报名即附公开报名页链接——模型可直接告知选手/领队
+        out["报名链接"] = "/competitions/%d/register" % comp_id
+    return out
 
 
 def tool_convert_registrations(conn, comp_id, actor):
@@ -524,6 +528,7 @@ def tool_create_competition(conn, comp_id, actor, name="", date="", location="",
     return {"competition_id": new_cid, "name": name, "date": date, "location": location,
             "admin_username": admin_username, "admin_password": admin_password,
             "login_url": "/competitions/%d/login?role=admin" % new_cid,
+            "报名页": "/competitions/%d/register（完成设项并开放报名后生效）" % new_cid,
             "activated": True}
 
 
