@@ -194,10 +194,12 @@ async def compadmin_scope(request: Request, call_next):
         m2 = _COMPCID_RE.match(request.url.path)
         if m2:
             request.state.nav = _nav_for(request.url.path, int(m2.group(2)), str(request.url.query))
-    # R171b 总管理员「页面即上下文」：访问 /events/<cid>/… 时把会话赛事同步为该 cid，
-    # 回到 /events 列表页则清除——AI 助手等依赖 _current_competition 的链路随之对齐用户正在看的赛事。
+    # R171h 总管理员「页面即上下文」：仅由**页面导航（GET，非 API）**驱动——
+    # /events/<cid>/… 页面把会话赛事同步为该 cid，回到 /events 列表页则清除。
+    # API 请求一律不动会话（否则 AI 端点等任意请求都会把显式进入的上下文擦掉）。
     s_ctx = _session(request)
-    if s_ctx and s_ctx["role"] == "admin":
+    if (s_ctx and s_ctx["role"] == "admin" and request.method == "GET"
+            and not request.url.path.startswith("/api/")):
         m_ctx = _COMPCID_RE.match(request.url.path)
         target_cid = int(m_ctx.group(2)) if m_ctx else None
         if target_cid and not db.get_db().execute(
@@ -2497,21 +2499,28 @@ async def api_deactivate(competition_id: int, request: Request = None):
     return {"ok": True}
 
 
+def _delete_competition_cascade(conn, competition_id: int):
+    """删除赛事及全部从属数据（AI competition_delete 与管理页删除共用）。
+    R171h 补齐 registrations / 绑定 compadmin 账号——此前会残留孤儿行。"""
+    for ev in db.rows(conn.execute("SELECT id FROM events WHERE competition_id=?", (competition_id,))):
+        conn.execute("DELETE FROM score_records WHERE event_id=?", (ev["id"],))
+        conn.execute("DELETE FROM event_dances WHERE event_id=?", (ev["id"],))
+        conn.execute("DELETE FROM event_competitors WHERE event_id=?", (ev["id"],))
+        conn.execute("DELETE FROM results WHERE event_id=?", (ev["id"],))
+    for t in ("events", "competitors", "judges", "projects", "registrations"):
+        conn.execute("DELETE FROM {0} WHERE competition_id=?".format(t), (competition_id,))
+    conn.execute("DELETE FROM users WHERE comp_id=? AND role='compadmin'", (competition_id,))
+    conn.execute("DELETE FROM competitions WHERE id=?", (competition_id,))
+    conn.commit()
+
+
 @app.delete("/api/events/{competition_id}")
 async def api_delete_event(competition_id: int, request: Request = None):
     s = require_admin(request)
     comp = db.rowdict(db.get_db().execute(
         "SELECT name FROM competitions WHERE id=?", (competition_id,)).fetchone())
     conn = db.get_db()
-    for ev in db.rows(conn.execute("SELECT id FROM events WHERE competition_id=?", (competition_id,))):
-        conn.execute("DELETE FROM score_records WHERE event_id=?", (ev["id"],))
-        conn.execute("DELETE FROM event_dances WHERE event_id=?", (ev["id"],))
-        conn.execute("DELETE FROM event_competitors WHERE event_id=?", (ev["id"],))
-        conn.execute("DELETE FROM results WHERE event_id=?", (ev["id"],))
-    for t in ("events", "competitors", "judges", "projects"):
-        conn.execute("DELETE FROM {0} WHERE competition_id=?".format(t), (competition_id,))
-    conn.execute("DELETE FROM competitions WHERE id=?", (competition_id,))
-    conn.commit()
+    _delete_competition_cascade(conn, competition_id)
     _audit(_actor_name(s), "event_delete", f"event:{competition_id}",
            comp["name"] if comp else "", _client_ip(request))
     return {"ok": True}
@@ -7587,11 +7596,24 @@ def _ai_rate_ok(actor):
     return win[1] <= RATE_AI[0]
 
 
+def _ai_competition(request: Request):
+    """R171h AI 上下文严格解析：只认管理员显式进入的赛事（sessions.comp_id），
+    不回落全局激活赛事——否则总管理员在赛事列表页会被误绑到某个激活赛事
+    （如已封存归档的 comp21），AI 便拒绝其赛事管理请求。"""
+    s = _session(request)
+    if s and s.get("comp_id"):
+        row = db.rowdict(db.get_db().execute(
+            "SELECT * FROM competitions WHERE id=?", (s["comp_id"],)).fetchone())
+        if row:
+            return row
+    return None
+
+
 @app.get("/api/ai/bootstrap")
 async def api_ai_bootstrap(request: Request):
     """AI 助手浏览器端初始化（仅管理员）：router skill + 快照的 system_prompt 与工具目录。"""
     s = require_admin(request)
-    comp = _current_competition(request)
+    comp = _ai_competition(request)
     ca = _compadmin(request)
     is_total_admin = ca is None
     # 总管理员无激活赛事时允许对话（create-competition 剧本可用）；赛事管理员必须有绑定赛事
@@ -7655,6 +7677,7 @@ async def api_ai_tool(request: Request):
     if ca and comp and ca["comp_id"] != comp["id"]:
         raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
     body = await request.json()
+    comp = _ai_competition(request)
     from server import ai as ai_assistant
     return ai_assistant.dispatch_tool(str(body.get("name") or ""), body.get("args") or {},
                                       comp["id"] if comp else 0, _actor_name(s),

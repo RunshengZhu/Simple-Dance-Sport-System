@@ -146,8 +146,10 @@ def bootstrap_payload(comp, actor, is_total_admin):
             % (comp.get("name", ""), comp.get("id", 0)))
     elif is_total_admin:
         persona_lines.append(
-            "总管理员当前未进入任何赛事（赛事管理页点击赛事名即可进入其上下文）；"
-            "competitions_list 可列出全部赛事，create_competition 可创建新赛事。")
+            "总管理员当前未进入任何赛事（赛事管理页点击赛事名即可进入其上下文）。"
+            "全局赛事管理：competitions_list 列出全部赛事、create_competition 创建、"
+            "competition_activate 切换公开入口、competition_delete 删除（不可恢复，需确认）——"
+            "这些操作不依赖当前赛事上下文，可直接执行。")
     persona_lines.append("")
     persona_lines.append(catalog.router_skill_text(is_total_admin))
     persona = "\n".join(persona_lines)

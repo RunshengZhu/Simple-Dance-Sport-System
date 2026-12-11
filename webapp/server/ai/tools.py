@@ -464,6 +464,27 @@ def tool_competitions_list(conn, comp_id, actor):
     return {"count": len(out), "items": out[:50]}
 
 
+def tool_competition_delete(conn, comp_id, actor, cid=0, confirm=False):
+    """总管理员：删除赛事及全部从属数据（报名/名单/评分/账号），不可恢复。"""
+    cid = int(cid or 0)
+    if not cid:
+        raise ToolError("BAD_ARGS", "请提供赛事 id（可用 competitions_list 获取）")
+    row = db.rowdict(conn.execute(
+        "SELECT id, name, active FROM competitions WHERE id=?", (cid,)).fetchone())
+    if not row:
+        raise ToolError("NO_DATA", "赛事不存在: id=%d（可用 competitions_list 获取真实 id）" % cid)
+    if not confirm:
+        n_reg = conn.execute("SELECT COUNT(*) c FROM registrations WHERE competition_id=?", (cid,)).fetchone()["c"]
+        n_proj = conn.execute("SELECT COUNT(*) c FROM projects WHERE competition_id=?", (cid,)).fetchone()["c"]
+        raise ToolError("CONFIRM_REQUIRED",
+                        "即将删除赛事「%s」(id=%d) 及其 %d 个项目、%d 条报名、名单/评分/管理员账号——"
+                        "不可恢复。确认后带 confirm=true 重新调用"
+                        % (row["name"], cid, n_proj, n_reg))
+    from server.app import _delete_competition_cascade
+    _delete_competition_cascade(conn, cid)
+    return {"deleted": cid, "name": row["name"]}
+
+
 def tool_competition_activate(conn, comp_id, actor, cid=0, confirm=False):
     """总管理员：切换/设置赛事公开激活状态（active=1 进入公开入口；active=0 撤下）。"""
     cid = int(cid or 0)
@@ -669,6 +690,13 @@ _GLOBAL_COMP_MGMT = [
      "description": "列出全部赛事（含未激活/封存归档）及各赛事项目数报名数（仅总管理员）",
      "schema": {"type": "object", "properties": {}},
      "guideline": "用户提到「哪场比赛/赛事列表/切换赛事」时先 competitions_list 拿真实 id"},
+    {"name": "competition_delete", "skill": "_global", "write": True, "confirm": True,
+     "fn": tool_competition_delete, "total_admin_only": True,
+     "description": "删除赛事及全部从属数据（报名/名单/评分/管理员账号），不可恢复（仅总管理员）",
+     "schema": {"type": "object", "properties": {"cid": {"type": "integer", "description": "赛事 id"},
+                                               "confirm": {"type": "boolean", "description": "确认执行"}},
+              "required": ["cid"]},
+     "guideline": "competition_delete 不可恢复：先复述赛事名称与数据规模取得确认，再带 confirm=true 调用"},
     {"name": "competition_activate", "skill": "_global", "write": True, "confirm": True,
      "fn": tool_competition_activate, "total_admin_only": True,
      "description": "切换赛事的公开激活状态（加入/撤下公开入口；仅总管理员）",

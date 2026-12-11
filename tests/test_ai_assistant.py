@@ -28,6 +28,8 @@ _SESSIONS = {}
 def req(method, path, json=None, role=None, raw=None, xw=False):
     headers = {}
     token = _SESSIONS.get(role)
+    if path.endswith("/registrations/settings") and os.environ.get("DSPORT_DBG_401"):
+        print("DBG-REQ settings: role=%s token=%r" % (role, (token or "")[:10]))
     if token:
         headers["Cookie"] = "session=" + token
     if raw is not None:
@@ -184,6 +186,10 @@ def test_stream_absent_degrades(env, monkeypatch):
 
 def test_ai_tool_endpoint_via_cookie(env):
     """浏览器 Agent 回调形态：cookie + 防伪头；comp_id 由端点钳制（伪造 args 无效）。"""
+    # 模拟总管理员已进入赛事（生产中由页面导航把 sessions.comp_id 置为该赛事）
+    db_module.get_db().execute(
+        "UPDATE sessions SET comp_id=? WHERE token=?", (env["cid"], _SESSIONS["admin"]))
+    db_module.get_db().commit()
     r = req("POST", "/api/ai/tool", json={"name": "reg_stats", "args": {"comp_id": 999, "evil": 1}},
             role="admin", xw=True)
     assert r.status_code == 200
@@ -269,3 +275,52 @@ def test_write_tool_dup_call_guard(env):
     out3 = ai_mod.dispatch_tool("comp_snapshot", {}, env["cid"], "总管理员")
     out4 = ai_mod.dispatch_tool("comp_snapshot", {}, env["cid"], "总管理员")
     assert out3["ok"] is True and out4["ok"] is True
+
+
+def test_ai_context_strict_no_global_fallback(env):
+    """总管理员未显式进入赛事时，AI 上下文不得回落全局激活赛事（列表页"清理赛事"场景）。"""
+    from server.app import _ai_competition
+    r = req("POST", "/api/login", json={"role": "admin", "password": "admin123"})
+    token = r.headers["set-cookie"].split("session=")[1].split(";")[0]
+    conn = db_module.get_db()
+    # 会话无 comp_id → 严格解析必须为 None（即便存在激活赛事）
+    row = db_module.rowdict(conn.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone())
+    conn.execute("UPDATE sessions SET comp_id=NULL WHERE token=?", (token,))
+    conn.commit()
+    import server.app as app_mod
+
+    class Req:
+        cookies = {"session": token}
+        client = None
+        url = type("U", (), {"path": "/events"})()
+    assert app_mod._ai_competition(Req()) is None, "未进入赛事时 AI 上下文应为空"
+    conn.execute("UPDATE sessions SET comp_id=? WHERE token=?", (env["cid"], token))
+    conn.commit()
+    assert app_mod._ai_competition(Req())["id"] == env["cid"], "显式进入后应解析到该赛事"
+
+
+def test_competition_delete_cascade(env):
+    """competition_delete：confirm 门 + 级联删除（含 registrations/users 孤儿清理）。"""
+    # 造一个可删赛事
+    r = req("POST", "/api/events", json={"name": "待删赛"}, role="admin")
+    cid = r.json()["id"]
+    out = ai_mod.dispatch_tool("project_create",
+                               {"name": "待删项目", "pform": "double", "dances": "华尔兹"},
+                               cid, "总管理员")
+    assert out["ok"] is True, out
+    _st = req("POST", "/api/events/%d/registrations/settings" % cid,
+        json={"reg_open": True, "reg_modes": ["individual"], "reg_note": "", "max_projects": 0,
+              "max_unit_entries": 0}, role="admin")
+    assert _st.status_code == 200, "settings 失败: " + _st.text
+    rr = req("POST", "/api/public/events/%d/register" % cid,
+             json={"mode": "individual", "contact_name": "领队", "contact_phone": "13811111111",
+                   "members": [{"name": "选手X", "gender": "男", "projects": ["1"]}]})
+    assert rr.status_code == 200, rr.text
+    out = ai_mod.dispatch_tool("competition_delete", {"cid": cid}, env["cid"], "总管理员")
+    assert out["ok"] is False and out["error"]["code"] == "CONFIRM_REQUIRED"
+    out = ai_mod.dispatch_tool("competition_delete", {"cid": cid, "confirm": True}, env["cid"], "总管理员")
+    assert out["ok"] is True and out["data"]["deleted"] == cid
+    conn = db_module.get_db()
+    assert conn.execute("SELECT COUNT(*) c FROM competitions WHERE id=?", (cid,)).fetchone()["c"] == 0
+    assert conn.execute("SELECT COUNT(*) c FROM registrations WHERE competition_id=?", (cid,)).fetchone()["c"] == 0, \
+        "报名应一并清理（此前会残留孤儿行）"
