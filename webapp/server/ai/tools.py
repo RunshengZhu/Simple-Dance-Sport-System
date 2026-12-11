@@ -179,6 +179,7 @@ def tool_project_create(conn, comp_id, actor, name="", dances="", pform="single"
 
 
 def tool_project_update(conn, comp_id, actor, code="", name=None, dances=None, pform=None, category=None, note=None):
+    code = str(code).strip()   # projects.code 为 TEXT，模型可能传整数
     row = db.rowdict(conn.execute("SELECT * FROM projects WHERE competition_id=? AND code=?",
                                   (comp_id, str(code or ""))).fetchone())
     if not row:
@@ -216,6 +217,7 @@ def tool_project_update(conn, comp_id, actor, code="", name=None, dances=None, p
 
 
 def tool_project_delete(conn, comp_id, actor, code="", confirm=False):
+    code = str(code).strip()
     if not confirm:
         raise ToolError("CONFIRM_REQUIRED", "删除项目不可撤销：将删除项目及其全部场次。请先向用户复述影响，确认后带 confirm=true 重新调用")
     row = db.rowdict(conn.execute("SELECT code,name FROM projects WHERE competition_id=? AND code=?",
@@ -310,6 +312,8 @@ def tool_review_registrations(conn, comp_id, actor, ids=None, action="", confirm
 
 
 def tool_schedule_add(conn, comp_id, actor, code="", name="", project="", round_no=1, dances="", scoring_type="顺位法", roster=None):
+    code = str(code).strip()
+    project = str(project).strip()
     code, name, project = str(code or "").strip(), str(name or "").strip(), str(project or "").strip()
     if not (code and name and project):
         raise ToolError("BAD_ARGS", "code / name / project 必填")
@@ -389,6 +393,7 @@ def tool_schedule_delete(conn, comp_id, actor, code="", confirm=False):
 
 
 def tool_schedule_generate(conn, comp_id, actor, project="", replace=False):
+    project = str(project).strip()   # R171j：模型常传整数编号，projects.code 为 TEXT——先归一
     if not project:
         raise ToolError("BAD_ARGS", "请提供项目编号 project")
     if not conn.execute("SELECT 1 FROM projects WHERE competition_id=? AND code=?",
