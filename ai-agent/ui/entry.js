@@ -192,8 +192,17 @@ async function mount(container, onState) {
   // lit @property 按引用比较；pi-agent-core 对 messages 原地 push（引用不变），
   // AgentInterface/message-list 判定"无变化"而永不重渲染。每个事件后复制数组换引用，
   // 先于 AgentInterface 的订阅注册（订阅按注册顺序 await），保证模板 setter 收到新引用。
-  agent.subscribe(async () => {
+  agent.subscribe(async (ev) => {
     agent.state.messages = [...agent.state.messages];
+    // pi-agent-core 在 agent_end 监听器全部 settle 之后的 finally（finishRun）里才置
+    // isStreaming=false，此后不再有任何事件——发送按钮会卡在停止态。
+    // 监听器内不能 await（会阻塞 finishRun 本身），用宏任务延迟到 finishRun 之后刷新。
+    if (ev && ev.type === "agent_end") {
+      setTimeout(() => {
+        const ai = document.querySelector("agent-interface");
+        if (ai && ai.requestUpdate) ai.requestUpdate();
+      }, 60);
+    }
   });
 
   const chat = new AgentInterface();
