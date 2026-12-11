@@ -44,9 +44,18 @@
   function ensureFrame() {
     if (frame) return;
     frame = document.createElement("iframe");
-    frame.src = "/static/ai-frame.html";
+    frame.src = "/static/ai-frame.html?theme=" + encodeURIComponent(
+      document.documentElement.dataset.theme || "light");
     frame.title = "AI 助手";
     wrap.appendChild(frame);
+    // R171g：宿主主题切换 → 通知 iframe 同步暗色（ai-ui.css 的 .dark 变量组）
+    var mo = new MutationObserver(function () {
+      if (frame && frame.contentWindow) {
+        frame.contentWindow.postMessage(
+          { type: "ai-theme", value: document.documentElement.dataset.theme || "light" }, "*");
+      }
+    });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   }
 
   function open() {
