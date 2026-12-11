@@ -447,6 +447,41 @@ def tool_convert_registrations(conn, comp_id, actor):
             "分配背号": result["numbers"][:20], "跳过": len(result["skipped"])}
 
 
+def tool_competitions_list(conn, comp_id, actor):
+    """总管理员：列出全部赛事（含封存/未激活），标注当前会话所在赛事。"""
+    out = []
+    for c in db.rows(conn.execute(
+            "SELECT id, name, date, location, active, setup_done FROM competitions ORDER BY id DESC")):
+        cid = c["id"]
+        sealed = bool(conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name LIKE ? LIMIT 1",
+            ("seal%d_%%" % cid,)).fetchone())
+        n_reg = conn.execute("SELECT COUNT(*) c FROM registrations WHERE competition_id=?", (cid,)).fetchone()["c"]
+        n_proj = conn.execute("SELECT COUNT(*) c FROM projects WHERE competition_id=?", (cid,)).fetchone()["c"]
+        out.append({"id": cid, "name": c["name"], "date": c["date"] or "", "location": c["location"] or "",
+                    "公开激活": bool(c["active"]), "已封存归档": sealed,
+                    "筹备完成": bool(c["setup_done"]), "项目数": n_proj, "报名数": n_reg})
+    return {"count": len(out), "items": out[:50]}
+
+
+def tool_competition_activate(conn, comp_id, actor, cid=0, confirm=False):
+    """总管理员：切换/设置赛事公开激活状态（active=1 进入公开入口；active=0 撤下）。"""
+    cid = int(cid or 0)
+    if not cid:
+        raise ToolError("BAD_ARGS", "请提供赛事 id（可用 competitions_list 获取）")
+    row = db.rowdict(conn.execute("SELECT id, name, active FROM competitions WHERE id=?", (cid,)).fetchone())
+    if not row:
+        raise ToolError("NO_DATA", "赛事不存在: id=%d（可用 competitions_list 获取真实 id）" % cid)
+    if not confirm:
+        verb = "撤下公开入口" if row["active"] else "加入公开入口"
+        raise ToolError("CONFIRM_REQUIRED",
+                        "即将把赛事「%s」(id=%d)%s，不可自动撤销公开链接。确认后带 confirm=true 重新调用"
+                        % (row["name"], cid, verb))
+    conn.execute("UPDATE competitions SET active=? WHERE id=?", (0 if row["active"] else 1, cid))
+    conn.commit()
+    return {"cid": cid, "name": row["name"], "active": not row["active"]}
+
+
 def tool_create_competition(conn, comp_id, actor, name="", date="", location="",
                             admin_username="", admin_password=""):
     name = str(name or "").strip()[:80]
@@ -628,7 +663,22 @@ _GLOBAL_CREATE_COMP = {
               "required": ["name", "admin_username", "admin_password"]},
     "guideline": "create_competition 仅总管理员可用：创建后自动激活并返回登录入口。请先向用户复述赛事名称与管理员账号信息并取得确认",
 }
-TOOLS = [_ROUTER_TOOL, _GLOBAL_CREATE_COMP] + [
+_GLOBAL_COMP_MGMT = [
+    {"name": "competitions_list", "skill": "_global", "write": False, "confirm": False,
+     "fn": tool_competitions_list, "total_admin_only": True,
+     "description": "列出全部赛事（含未激活/封存归档）及各赛事项目数报名数（仅总管理员）",
+     "schema": {"type": "object", "properties": {}},
+     "guideline": "用户提到「哪场比赛/赛事列表/切换赛事」时先 competitions_list 拿真实 id"},
+    {"name": "competition_activate", "skill": "_global", "write": True, "confirm": True,
+     "fn": tool_competition_activate, "total_admin_only": True,
+     "description": "切换赛事的公开激活状态（加入/撤下公开入口；仅总管理员）",
+     "schema": {"type": "object", "properties": {"cid": {"type": "integer", "description": "赛事 id"},
+                                               "confirm": {"type": "boolean", "description": "确认执行"}},
+              "required": ["cid"]},
+     "guideline": "competition_activate 仅改公开入口可见性；需要在该赛事内做筹备操作时，"
+                  "请引导用户在「赛事管理」页点击赛事名进入（会话随之切换到该赛事上下文）"},
+]
+TOOLS = [_ROUTER_TOOL, _GLOBAL_CREATE_COMP] + _GLOBAL_COMP_MGMT + [
     {"name": n, "skill": sk, "write": w, "confirm": c, "fn": fn, "schema": sc, "description": d, "guideline": g}
     for (n, sk, w, c, fn, sc, d, g) in _reg_tools()
 ]
@@ -650,14 +700,18 @@ def dispatch_tool(name, args, comp_id, actor, audit_fn=None, ip="", is_total_adm
         return {"ok": False, "error": {"code": "NOT_FOUND", "message": "工具不存在: %s" % name}}
     if t.get("total_admin_only") and not is_total_admin:
         return {"ok": False, "error": {"code": "FORBIDDEN", "message": "仅总管理员可用该工具"}}
-    args = {k: v for k, v in (args or {}).items() if k in (t["schema"].get("properties") or {})}
+    raw = dict(args or {})
+    args = {k: v for k, v in raw.items() if k in (t["schema"].get("properties") or {})}
     if t["confirm"]:
-        args.setdefault("confirm", False)
+        args.setdefault("confirm", bool(raw.get("confirm")))   # confirm 不受 schema 声明限制
     conn = db.get_db()
     try:
         data = t["fn"](conn, comp_id, actor, **args)
     except ToolError as e:
         out = {"ok": False, "error": {"code": e.code, "message": e.message}}
+    except Exception as e:   # DB 约束/环境异常等兜底：给模型可读错误而非 HTTP 500
+        out = {"ok": False, "error": {"code": "TOOL_ERROR",
+               "message": str(e)[:200] or type(e).__name__}}
     else:
         out = {"ok": True, "data": data}
         out["truncated"] = False

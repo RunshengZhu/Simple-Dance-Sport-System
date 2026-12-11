@@ -6,8 +6,9 @@ import { Agent } from "@mariozechner/pi-agent-core";
 import { streamProxy } from "@mariozechner/pi-agent-core/dist/proxy.js";
 import { AgentInterface } from "@mariozechner/pi-web-ui/dist/components/AgentInterface.js";
 import { AppStorage, setAppStorage } from "@mariozechner/pi-web-ui/dist/storage/app-storage.js";
-// 触发内置工具渲染注册（DefaultRenderer 兜底）
-import "@mariozechner/pi-web-ui/dist/tools/index.js";
+// 触发内置工具渲染注册（DefaultRenderer 兜底）+ 拿到注册器
+import { registerToolRenderer } from "@mariozechner/pi-web-ui/dist/tools/index.js";
+import { html } from "lit";
 import { setTranslations } from "@mariozechner/mini-lit";
 // Messages.js 直接使用 <markdown-block>/<code-block> 但不负责注册（官方全量入口经 artifacts 链注册）；
 // 深度 import 绕过了 index 入口，这里补 side-effect 注册
@@ -40,6 +41,67 @@ setTranslations({
   },
 });
 try { localStorage.setItem("language", "zh"); } catch { /* 隐私模式忽略 */ }
+
+// ---- 工具卡片：默认折叠为单行摘要（✓/✗ + 工具名 + 关键结果），点击展开 Input/Output ----
+// 用原生 <details> 折叠：浏览器自持展开状态，流式重渲染不打断。
+function summarizeEnvelope(env) {
+  if (!env) return "";
+  if (env.ok === false) {
+    const e = env.error || {};
+    return e.message || e.code || "执行失败";
+  }
+  const d = env.data;
+  if (d == null) return "完成";
+  if (typeof d !== "object") return String(d);
+  const keys = ["count", "created_n", "updated", "编入报名条目", "生成正式名单行",
+                "competition_id", "total", "pending", "approved", "rejected", "cid"];
+  const parts = [];
+  for (const k of keys) {
+    if (d[k] !== undefined && d[k] !== null && typeof d[k] !== "object") parts.push(k + "=" + d[k]);
+  }
+  if (parts.length) return parts.join(" · ");
+  if (Array.isArray(d.items)) return "返回 " + d.items.length + " 条";
+  return "完成";
+}
+
+function makeCollapsedRenderer(meta) {
+  return {
+    render(params, result, isStreaming) {
+      let env = null;
+      try {
+        env = JSON.parse((result?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n"));
+      } catch { /* 流式中还没有完整输出 */ }
+      const failed = (result && result.isError) || (env && env.ok === false);
+      const busy = !result || isStreaming;
+      const icon = busy ? "⏳" : (failed ? "✗" : "✓");
+      const tone = busy ? "" : (failed ? "text-red-600" : "text-green-600");
+      const summary = busy ? "执行中…" : summarizeEnvelope(env) || (failed ? "执行失败" : "完成");
+      const inputJson = params ? JSON.stringify(params, null, 1) : "";
+      const outputText = (result?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+      return {
+        isCustom: true,
+        content: html`
+          <details class="p-2 border border-border rounded-md bg-card text-card-foreground">
+            <summary class="cursor-pointer select-none flex items-center gap-2 text-sm text-muted-foreground">
+              <span class="${tone} font-medium">${icon}</span>
+              <span class="font-medium">${meta.label || meta.name}</span>
+              <span class="truncate">${summary}</span>
+            </summary>
+            <div class="mt-2 space-y-2 text-xs">
+              ${inputJson ? html`<div>
+                <div class="font-medium mb-1 text-muted-foreground">Input</div>
+                <code-block class="block" .code=${inputJson} language="json"></code-block>
+              </div>` : ""}
+              ${outputText ? html`<div>
+                <div class="font-medium mb-1 text-muted-foreground">Output</div>
+                <code-block class="block" .code=${outputText} language="json"></code-block>
+              </div>` : ""}
+            </div>
+          </details>`,
+      };
+    },
+  };
+}
 
 function makeModel(id) {
   // 与服务端 llm-proxy 的 modelById 保持一致（服务端只信任 id，其余字段固定）
@@ -87,6 +149,10 @@ async function mount(container, onState) {
   }
   const allTools = (cfg.tools || []).map(makeAgentTool);
   const byName = new Map(allTools.map((t) => [t.name, t]));
+  // 折叠式工具卡片（摘要行默认收起）
+  for (const raw of cfg.tools || []) {
+    if (raw && raw.name) registerToolRenderer(raw.name, makeCollapsedRenderer(raw));
+  }
 
   function makeAgentTool(t) {
     return {

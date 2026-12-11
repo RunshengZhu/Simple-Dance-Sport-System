@@ -131,11 +131,22 @@ def bootstrap_payload(comp, actor, is_total_admin):
     # select_playbook 保留为可选的剧本指引（多步任务的操作要点），不再是工具闸门。
     initial = [t["name"] for t in tools]
 
-    persona = "\n".join([
+    persona_lines = [
         "你是体育舞蹈赛事筹备助手，服务对象是赛事管理员（总管理员与绑定本赛事的赛事管理员）。",
         "当前赛事与管理员身份由系统在会话上下文注入，你只能查看与修改当前赛事的数据。",
-        "", catalog.router_skill_text(is_total_admin),
-    ])
+    ]
+    if is_total_admin and comp:
+        persona_lines.append(
+            "总管理员当前正处在赛事「%s」(id=%d) 内（进入方式：赛事管理页点击赛事名）——"
+            "对当前赛事的筹备操作直接执行；管理其他赛事请引导用户回「赛事管理」页切换。"
+            % (comp.get("name", ""), comp.get("id", 0)))
+    elif is_total_admin:
+        persona_lines.append(
+            "总管理员当前未进入任何赛事（赛事管理页点击赛事名即可进入其上下文）；"
+            "competitions_list 可列出全部赛事，create_competition 可创建新赛事。")
+    persona_lines.append("")
+    persona_lines.append(catalog.router_skill_text(is_total_admin))
+    persona = "\n".join(persona_lines)
     if comp:
         try:
             snap = dispatch_tool("comp_snapshot", {}, comp["id"], actor)["data"]

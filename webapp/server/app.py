@@ -194,6 +194,19 @@ async def compadmin_scope(request: Request, call_next):
         m2 = _COMPCID_RE.match(request.url.path)
         if m2:
             request.state.nav = _nav_for(request.url.path, int(m2.group(2)), str(request.url.query))
+    # R171b 总管理员「页面即上下文」：访问 /events/<cid>/… 时把会话赛事同步为该 cid，
+    # 回到 /events 列表页则清除——AI 助手等依赖 _current_competition 的链路随之对齐用户正在看的赛事。
+    s_ctx = _session(request)
+    if s_ctx and s_ctx["role"] == "admin":
+        m_ctx = _COMPCID_RE.match(request.url.path)
+        target_cid = int(m_ctx.group(2)) if m_ctx else None
+        if target_cid and not db.get_db().execute(
+                "SELECT 1 FROM competitions WHERE id=?", (target_cid,)).fetchone():
+            target_cid = None   # 已删除的赛事不作为上下文
+        if (s_ctx.get("comp_id") or None) != target_cid:
+            conn_ctx = db.get_db()
+            conn_ctx.execute("UPDATE sessions SET comp_id=? WHERE token=?", (target_cid, s_ctx["token"]))
+            conn_ctx.commit()
     if not ca:
         return await call_next(request)
     request.state.is_compadmin = True   # 模板按此隐藏全局能力入口（如数据库备份）

@@ -199,3 +199,61 @@ def test_ai_tool_endpoint_via_cookie(env):
             role="admin", xw=True)   # admin 是总管理员——改为直接 dispatch 校验
     out2 = ai_mod.dispatch_tool("create_competition", {"name": "x"}, env["cid"], "aitest", is_total_admin=False)
     assert out2["ok"] is False and out2["error"]["code"] == "FORBIDDEN"
+
+
+# ------------------------------------------------ R171b 赛事管理工具 + 兜底 + 上下文同步
+
+def test_competitions_list_and_activate(env):
+    out = ai_mod.dispatch_tool("competitions_list", {}, env["cid"], "总管理员", is_total_admin=True)
+    assert out["ok"] is True and out["data"]["count"] >= 1
+    item = out["data"]["items"][0]
+    assert {"id", "name", "公开激活", "已封存归档"} <= set(item)
+    # compadmin 拿不到（total_admin_only）
+    out2 = ai_mod.dispatch_tool("competitions_list", {}, env["cid"], "x", is_total_admin=False)
+    assert out2["ok"] is False and out2["error"]["code"] == "FORBIDDEN"
+    # activate 无 confirm → CONFIRM_REQUIRED；不存在 id → NO_DATA
+    out3 = ai_mod.dispatch_tool("competition_activate", {"cid": item["id"]}, env["cid"], "总管理员")
+    assert out3["ok"] is False and out3["error"]["code"] == "CONFIRM_REQUIRED"
+    out4 = ai_mod.dispatch_tool("competition_activate", {"cid": 99999}, env["cid"], "总管理员")
+    assert out4["ok"] is False and out4["error"]["code"] == "NO_DATA"
+    # confirm 后翻转并写库
+    before = item["公开激活"]
+    out5 = ai_mod.dispatch_tool("competition_activate", {"cid": item["id"], "confirm": True},
+                                env["cid"], "总管理员")
+    assert out5["ok"] is True and bool(out5["data"]["active"]) == (not before)
+
+
+def test_dispatch_exception_fallback(env, monkeypatch):
+    """非 ToolError 异常（如 DB 约束触发器）→ 类型化信封而非 500。"""
+    t = ai_mod.tools_mod.TOOLS_BY_NAME["comp_snapshot"]
+    monkeypatch.setitem(t, "fn", lambda conn, cid, actor, **kw: (_ for _ in ()).throw(
+        RuntimeError("boom: sealed (frozen archive)")))
+    out = ai_mod.dispatch_tool("comp_snapshot", {}, env["cid"], "总管理员")
+    assert out["ok"] is False and out["error"]["code"] == "TOOL_ERROR"
+    assert "boom" in out["error"]["message"]
+
+
+def test_admin_page_context_sync(env):
+    """总管理员访问 /events/<cid>/… 页面 → 会话 comp_id 同步；回 /events 列表页 → 清除。"""
+    # 登录（全新会话，comp_id 为空）
+    r = req("POST", "/api/login", json={"role": "admin", "password": "admin123"})
+    assert r.status_code == 200
+    token = r.headers["set-cookie"].split("session=")[1].split(";")[0]
+    headers = {"Cookie": "session=" + token}
+
+    def sess():
+        conn = db_module.get_db()
+        return db_module.rowdict(conn.execute("SELECT comp_id FROM sessions WHERE token=?", (token,)).fetchone())
+
+    async def get(path):
+        transport = httpx.ASGITransport(app=app_module.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            return await c.get(path, headers=headers)
+
+    assert sess()["comp_id"] is None
+    r = asyncio.run(get("/events/%d/overview" % env["cid"]))
+    assert r.status_code == 200
+    assert sess()["comp_id"] == env["cid"], "进入赛事页面后会话应绑定该赛事"
+    r = asyncio.run(get("/events"))
+    assert r.status_code == 200
+    assert sess()["comp_id"] is None, "回到列表页应清除会话赛事"
