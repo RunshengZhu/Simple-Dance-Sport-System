@@ -317,7 +317,13 @@ async def static_cache_control(request: Request, call_next):
     静态引用均带 ?v= 版本参数，改版即换 URL，长缓存安全。"""
     resp = await call_next(request)
     if request.url.path.startswith("/static/"):
-        resp.headers["Cache-Control"] = "public, max-age=86400"
+        # R171e：AI 助手的壳文件（frame/sidebar）内容会随构建演进且自身无版本参数，
+        # 一旦被长缓存就会引用旧 bundle——改为 no-cache（每次 revalidate，etag 304 便宜）。
+        # 版本化产物（?v=）仍走长缓存。
+        if request.url.path in ("/static/ai-frame.html", "/static/ai-sidebar.js"):
+            resp.headers["Cache-Control"] = "no-cache"
+        else:
+            resp.headers["Cache-Control"] = "public, max-age=86400"
     return resp
 
 
