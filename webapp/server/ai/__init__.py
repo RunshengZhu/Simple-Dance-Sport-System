@@ -77,8 +77,12 @@ def ensure_proxy():
     env = dict(os.environ,
                DSPORT_AI_PROXY_PORT=str(_PORT),
                DSPORT_AI_PROXY_TOKEN=_TOKEN)
+    # stderr 落盘（模型切换/上游错误可观测）
+    log_path = os.path.join(sdir, "llm-proxy.log")
+    log_fh = open(log_path, "ab", buffering=0)
     _PROC = subprocess.Popen([node_bin, os.path.join(sdir, "llm-proxy.mjs")], cwd=sdir, env=env,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             stdout=log_fh, stderr=log_fh,
+                             stdin=subprocess.DEVNULL)
     deadline = time.time() + 10
     while time.time() < deadline:
         if _PROC.poll() is not None:

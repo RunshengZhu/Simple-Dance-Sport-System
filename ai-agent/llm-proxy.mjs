@@ -13,6 +13,10 @@ const API_KEY = process.env.DSPORT_AI_KEY || "";
 // 白名单：客户端只能选 id，其余字段（provider/api/baseUrl/compat）一律服务端固定
 const MODEL_IDS = (process.env.DSPORT_AI_MODELS || "glm-4.7-flashx,glm-4.7-flash")
   .split(",").map((s) => s.trim()).filter(Boolean);
+// 首选模型挂起/超时时按序切换的备选（避免免费档高峰期长挂起拖死会话）
+const FALLBACK_IDS = (process.env.DSPORT_AI_FALLBACK || "glm-4.7-flash")
+  .split(",").map((s) => s.trim()).filter(Boolean);
+const STREAM_TIMEOUT_MS = parseInt(process.env.DSPORT_AI_STREAM_TIMEOUT_MS || "120000", 10);
 
 function modelById(id) {
   if (!MODEL_IDS.includes(id)) return null;
@@ -116,29 +120,63 @@ const server = http.createServer(async (req, res) => {
     "Cache-Control": "no-store",
     "X-Accel-Buffering": "no",
   });
-  try {
-    const events = streamSimple(model, context, {
-      apiKey: API_KEY,
-      temperature: opts.temperature,
-      maxTokens: opts.maxTokens,
-      reasoning: opts.reasoning,
-      sessionId: opts.sessionId,
-      maxRetryDelayMs: opts.maxRetryDelayMs,
-    });
-    for await (const ev of events) {
-      const stripped = stripEvent(ev);
-      if (stripped) res.write("data: " + JSON.stringify(stripped) + "\n");
-      if (ev.type === "done" || ev.type === "error") break;
-    }
-    res.end();
-  } catch (e) {
+
+  // 单次流式调用：成功返回事件迭代终态；失败抛错（供 fallback 切换判断）。
+  // markWrite 在首个事件写出到客户端时调用（用于判断「已开始输出，不可换模型」）。
+  async function runOnce(mdl, markWrite) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(new Error("stream timeout " + (STREAM_TIMEOUT_MS / 1000) + "s")), STREAM_TIMEOUT_MS);
     try {
-      res.write("data: " + JSON.stringify({
-        type: "error", reason: "error", errorMessage: String(e && e.message || e).slice(0, 300),
-      }) + "\n");
-      res.end();
-    } catch { /* 客户端已断开 */ }
+      const events = streamSimple(mdl, context, {
+        apiKey: API_KEY,
+        signal: abort.signal,
+        timeoutMs: STREAM_TIMEOUT_MS,
+        temperature: opts.temperature,
+        maxTokens: opts.maxTokens,
+        reasoning: opts.reasoning,
+        sessionId: opts.sessionId,
+        maxRetryDelayMs: opts.maxRetryDelayMs,
+      });
+      let any = false;
+      for await (const ev of events) {
+        any = true;
+        const stripped = stripEvent(ev);
+        if (stripped) {
+          res.write("data: " + JSON.stringify(stripped) + "\n");
+          markWrite();
+        }
+        if (ev.type === "done") return true;          // 正常完成
+        if (ev.type === "error") throw new Error(ev.error?.errorMessage || "provider stream error");
+      }
+      return any;                                     // 流意外收尾
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
+  // 首选 + 备选依序尝试；只要本轮没产出任何事件（无 start）就换下一个模型，
+  // 一旦已向客户端写出事件则不再切换（中途换模型语义断裂），直接报错收尾。
+  const candidates = [model, ...FALLBACK_IDS.filter((f) => f !== model.id).map(modelById).filter(Boolean)];
+  let wroteAny = false;
+  let lastErrMsg = "";
+  for (let i = 0; i < candidates.length; i++) {
+    const mdl = candidates[i];
+    try {
+      const ok = await runOnce(mdl, () => { wroteAny = true; });
+      if (!ok && !wroteAny) throw new Error("empty stream");
+      try { res.end(); } catch { /* ignore */ }
+      return;
+    } catch (e) {
+      lastErrMsg = String(e && e.message || e).slice(0, 200);
+      console.error("[llm-proxy] model", mdl.id, "failed:", lastErrMsg);
+      if (wroteAny) break;   // 已有部分输出：不切换，直接收尾报错
+    }
+  }
+  try {
+    res.write("data: " + JSON.stringify({ type: "error", reason: "error",
+      errorMessage: ("模型调用失败: " + lastErrMsg).slice(0, 300) }) + "\n");
+  } catch { /* 客户端已断开 */ }
+  try { res.end(); } catch { /* ignore */ }
 });
 
 server.listen(PORT, "127.0.0.1", () => {
