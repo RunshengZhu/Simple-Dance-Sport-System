@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """R143 报名入口体系与去重机制回归。"""
+import json
 import os
 import sys
 import tempfile
@@ -77,7 +78,7 @@ def test_individual_gender_required_and_dedup(env):
             json={"mode": "individual", "contact_name": "李星辰", "contact_phone": "13800000101",
                   "members": [{"name": "李星辰", "gender": "男", "partner": "武文婕", "projects": ["1"]}]})
     assert r.status_code == 200
-    # 重提交同姓名+同联系方式 → 项目合并（1+2）
+    # 重提交同姓名+同联系方式 → 项目并集合并（1+2）；同项目舞伴新值覆盖
     r = req("POST", "/api/public/events/%d/register" % cid,
             json={"mode": "individual", "contact_name": "李星辰", "contact_phone": "13800000101",
                   "members": [{"name": "李星辰", "gender": "男", "partner": "武文婕", "projects": ["1", "2"]}]})

@@ -5350,17 +5350,22 @@ async def api_register_submit(competition_id: int, request: Request = None):
             problems.append("%s 未选择项目" % name); continue
         if bad:
             problems.append("%s 项目无效: %s" % (name, ",".join(bad[:3]))); continue
-        # R143 去重：同赛事+同姓名+同联系方式（个人）→ 项目集合并更新（保留审核状态），否则新入库
-        dedup_key = (name, contact_phone) if mode == "individual" else (name, str(m.get("partner") or "").strip())
+        # R143/R171n 去重：同姓名（个人+同手机号 / 单位+同单位批次）→ 本次提交覆盖旧条目（保留审核状态与提交码）
+        dedup_key = (name, contact_phone) if mode == "individual" else (name,)
         if dedup_key in seen:
             problems.append("%s 本次提交内重复，已合并处理" % name); continue
         seen.add(dedup_key)
         existing = None
         if mode == "individual":
             existing = db.rowdict(conn.execute(
-                "SELECT id, projects, partners, submit_code FROM registrations WHERE competition_id=? AND name=? "
+                "SELECT id, projects, partners, submit_code, unit_self FROM registrations WHERE competition_id=? AND name=? "
                 "AND COALESCE(contact_phone,'')=? ORDER BY id LIMIT 1",
                 (competition_id, name, contact_phone)).fetchone())
+        elif mode == "unit":
+            existing = db.rowdict(conn.execute(
+                "SELECT id, projects, partners, submit_code, unit_self FROM registrations WHERE competition_id=? AND name=? "
+                "AND unit=? AND status!='rejected' ORDER BY id LIMIT 1",
+                (competition_id, name, unit)).fetchone())
         # R171m 按项目舞伴：{"项目编号": "搭档"}，仅收本赛事合法项目；合并时旧值保留、新值覆盖
         partners = {}
         for k, v in (m.get("partners") or {}).items():
@@ -5369,6 +5374,8 @@ async def api_register_submit(competition_id: int, request: Request = None):
             if code_k in proj_codes and val:
                 partners[code_k] = val
         if existing:
+            # R171m 合并语义：项目取并集（分次报名累积、不丢已报项目）；同项目舞伴新值覆盖旧值；
+            # 姓名/性别等资料以最新提交为准；沿用原提交码。重复提交不会产生重复条目。
             merged_ids.append(existing["id"])
             if existing["submit_code"] and existing["submit_code"] not in merged_codes:
                 merged_codes.append(existing["submit_code"])
@@ -5376,18 +5383,19 @@ async def api_register_submit(competition_id: int, request: Request = None):
                 raw_old = json.loads(existing["partners"] or "{}")
                 if isinstance(raw_old, dict):
                     for k, v in raw_old.items():
-                        partners.setdefault(str(k).strip(), str(v).strip())   # 旧值垫底、新值已覆盖
+                        partners.setdefault(str(k).strip(), str(v).strip())   # 旧项目舞伴垫底，新提交覆盖同项目
             except (ValueError, TypeError):
                 pass
             merged = list(dict.fromkeys(
                 [p for p in (existing["projects"] or "").split(",") if p] + projs))
             conn.execute("UPDATE registrations SET gender=?, role=?, partner=?, partner_unit=?, partner_role=?, "
-                         "partners=?, projects=?, note=? WHERE id=?",
+                         "partners=?, projects=?, note=?, unit_self=? WHERE id=?",
                          (gender, str(m.get("role") or "").strip()[:20],
                           str(m.get("partner") or "").strip(), str(m.get("partner_unit") or "").strip(),
                           str(m.get("partner_role") or "").strip()[:20],
                           json.dumps(partners, ensure_ascii=False),
-                          ",".join(merged), note, existing["id"]))
+                          ",".join(merged), note, str(m.get("unit") or "").strip()[:60] or existing["unit_self"],
+                          existing["id"]))
             ins += 1
             continue
         conn.execute(

@@ -83,7 +83,8 @@ function catsOf(p) {
   });
   return out.length ? out : ["未标注"];
 }
-function projPicker(selected, onChange) {
+function projPicker(selected, onChange, partnerStore) {
+  partnerStore = partnerStore || {};
   var box = el('div', 'proj-picker');
   var search = el('input', 'pp-search');
   search.placeholder = '🔍 搜项目名称 / 舞种 / 类别 / 说明…';
@@ -162,9 +163,21 @@ function projPicker(selected, onChange) {
         paint();
         if (onChange) onChange(selected);
       }
+      /* R171n 舞伴输入直接放在项目条目内（双人项目选中时出现），值存 partnerStore */
+      if (on && p.pform === 'double') {
+        row.innerHTML += '<div class="pp-partner" onclick="event.stopPropagation()">' +
+          '<label>' + esc(p.name) + ' 的舞伴 *</label>' +
+          '<input class="pp-partner-in" data-code="' + p.code + '" placeholder="该项目舞伴姓名" value="' +
+          esc(partnerStore[p.code] || '') + '"></div>';
+      }
       row.onclick = toggle;
       row.onkeydown = function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(); } };
       list.appendChild(row);
+      var pin = row.querySelector('.pp-partner-in');
+      if (pin) {
+        pin.onclick = function (e) { e.stopPropagation(); };
+        pin.oninput = function (e) { partnerStore[e.target.dataset.code] = e.target.value; };
+      }
     });
     if (!n) list.innerHTML = '<div class="muted pp-empty">没有匹配的项目——调整搜索词或筛选条件。</div>';
     count.className = 'pp-count';
@@ -227,13 +240,8 @@ document.getElementById('unit-import-file').onchange = function () {
       try {
         var pm = JSON.parse(r0.partners || '{}');
         Object.keys(pm).forEach(function (c) {
-          var inp = rr.querySelector('.m-partner-item[data-code="' + c + '"]');
-          if (inp && pm[c]) inp.value = pm[c];
+          if (rr._partners) rr._partners[c] = pm[c];
         });
-        if (!Object.keys(pm).length && r0.partner) {
-          var anyP = rr.querySelector('.m-partner-item');
-          if (anyP) anyP.value = r0.partner;
-        }
       } catch (e0) {}
       // 项目编号 → picker 勾选（按 data-code 找行）
       r0.projects.forEach(function (c0) {
@@ -251,31 +259,6 @@ document.getElementById('unit-import-file').onchange = function () {
    R149：必填项（姓名/性别/项目）保持外露，选填项折进「补充信息」。
    R154：舞伴姓名常驻主区（双人项目必填口径）；勾选双人项目时高亮提醒，
    勾选集体项目时提示以队伍为单位。 */
-function renderPartners(d, picked) {
-  var wrap = d.querySelector('.m-partners');
-  if (!wrap) return;
-  var old = {};
-  wrap.querySelectorAll('input').forEach(function (i) { if (i.value.trim()) old[i.dataset.code] = i.value; });
-  var dbl = picked.filter(function (c) {
-    var p0 = PROJECTS.filter(function (p) { return p.code === c; })[0];
-    return p0 && p0.pform === 'double';
-  });
-  var nameById = {};
-  PROJECTS.forEach(function (p) { nameById[p.code] = p.name; });
-  if (!dbl.length) {
-    wrap.innerHTML = '<span class="muted">未勾选双人项目——无需填写舞伴（单人/集体项目）。</span>';
-    return;
-  }
-  wrap.innerHTML = '';
-  dbl.forEach(function (c) {
-    var div = el('div');
-    div.innerHTML = '<label>' + esc(nameById[c] || c) + ' — 舞伴姓名 * <span class="muted">（双人项目必填）</span></label>' +
-      '<input class="m-partner-item" data-code="' + c + '" placeholder="「' + esc(nameById[c] || c) + '」的舞伴姓名">';
-    wrap.appendChild(div);
-    if (old[c]) div.querySelector('input').value = old[c];
-  });
-}
-
 function addMember() {
   var d = el('div', 'card member-row');
   var unitHtml = MODE === 'unit'
@@ -292,6 +275,7 @@ function addMember() {
     '<textarea class="m-team" rows="4" placeholder="队员一\n队员二\n队员三…"></textarea>' +
     '</div>' +
     '<div class="pform-hint muted" style="display:none"></div><label class="muted">报名项目 *</label>';
+  var pstore = {};
   var picker = projPicker(d._picked = [], function (picked) {
     var pforms = {};
     PROJECTS.forEach(function (p) { pforms[p.code] = p.pform; });
@@ -300,10 +284,9 @@ function addMember() {
     var hint = d.querySelector('.pform-hint');
     if (hint) {
       hint.style.display = (hasGroup || hasDouble) ? '' : 'none';
-      hint.textContent = hasDouble ? '⚠️ 已勾选双人项目——下方每个双人项目需填写该项目的舞伴（同一选手不同项目的舞伴可以不同）。' :
+      hint.textContent = hasDouble ? '⚠️ 已勾选双人项目——在上方对应项目条目内填写舞伴（不同项目可不同）。' :
         (hasGroup ? '已勾选集体/队列舞项目——以队伍为单位报名（队名填姓名列），按评分计名次，全队均可获荣誉证书。' : '');
     }
-    renderPartners(d, picked);
     var box = d.querySelector('.team-box');
     var nl = d.querySelector('.m-name-label');
     if (box) box.style.display = hasGroup ? '' : 'none';
@@ -313,11 +296,7 @@ function addMember() {
     else if (mi) mi.placeholder = '选手姓名';
   });
   d.appendChild(picker);
-  /* R171m 舞伴按项目逐项填写：勾选的双人项目各一个输入（同一选手不同项目舞伴可不同） */
-  var pwrap = el('div', 'm-partners-wrap');
-  pwrap.innerHTML = '<label class="muted m-partners-title">舞伴（按项目填写——勾选双人项目后在此逐项填写）</label>' +
-    '<div class="m-partners"><span class="muted">未勾选双人项目——无需填写舞伴。</span></div>';
-  d.appendChild(pwrap);
+  d._partners = pstore;
   var more = el('details', 'member-more');
   more.innerHTML = '<summary>补充信息（选填：' + (MODE === 'unit' ? '单位 / ' : '') + '身份 / 舞伴单位）</summary>' +
     '<div class="reg-grid">' +
@@ -370,18 +349,14 @@ document.getElementById('reg-submit').onclick = async function () {
     var gender = row.querySelector('.m-gender').value;
     if (!gender) okForm = false;
     var partnersMap = {}, firstPartner = '';
-    (row._picked || []).forEach(function (c) {
+    /* R171n 以 DOM 为准：直接读项目条目内嵌的舞伴输入（render 时只挂在已选双人项目上） */
+    row.querySelectorAll('.pp-partner input').forEach(function (i) {
+      var c = i.dataset.code, v = i.value.trim();
       var p0 = PROJECTS.filter(function (p) { return p.code === c; })[0];
       if (!p0 || p0.pform !== 'double') return;
-      var inp = row.querySelector('.m-partner-item[data-code="' + c + '"]');
-      var v = inp ? inp.value.trim() : '';
-      if (!v) { okForm = false; missPartnerNames.push(nameById(c)); }
+      if (!v) { okForm = false; missPartnerNames.push(p0.name); }
       else { partnersMap[c] = v; if (!firstPartner) firstPartner = v; }
     });
-    function nameById(c) {
-      var p0 = PROJECTS.filter(function (p) { return p.code === c; })[0];
-      return p0 ? p0.name : c;
-    }
     members.push({ name: name,
       gender: gender,
       unit: row.querySelector('.m-unit').value.trim(),
