@@ -194,13 +194,15 @@ async def compadmin_scope(request: Request, call_next):
         m2 = _COMPCID_RE.match(request.url.path)
         if m2:
             request.state.nav = _nav_for(request.url.path, int(m2.group(2)), str(request.url.query))
-    # R171h 总管理员「页面即上下文」：仅由**页面导航（GET，非 API）**驱动——
+    # R171h 总管理员「页面即上下文」：仅由**/events 页面导航**驱动——
     # /events/<cid>/… 页面把会话赛事同步为该 cid，回到 /events 列表页则清除。
-    # API 请求一律不动会话（否则 AI 端点等任意请求都会把显式进入的上下文擦掉）。
+    # 其余请求（API、静态资源等）一律不动会话：页面加载会级联请求 /static/*，
+    # 任何宽泛条件都会把刚建立的上下文擦掉。
+    p_sync = request.url.path
     s_ctx = _session(request)
     if (s_ctx and s_ctx["role"] == "admin" and request.method == "GET"
-            and not request.url.path.startswith("/api/")):
-        m_ctx = _COMPCID_RE.match(request.url.path)
+            and (p_sync == "/events" or _COMPCID_RE.match(p_sync))):
+        m_ctx = _COMPCID_RE.match(p_sync)
         target_cid = int(m_ctx.group(2)) if m_ctx else None
         if target_cid and not db.get_db().execute(
                 "SELECT 1 FROM competitions WHERE id=?", (target_cid,)).fetchone():
