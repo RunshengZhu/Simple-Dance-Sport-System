@@ -1483,11 +1483,12 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
 .pp-req::after { content: " *"; }
 .pform-hint { border-left: 3px solid var(--warn, #d97706); padding: 4px 8px; margin: 4px 0; font-size: .85rem; }
 @media (max-width: 640px) {
-  .pp-list { max-height: 260px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .pp-list { max-height: 320px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
   .proj-item .pp-main b { font-size: .95rem; }
 }
-/* R171n 舞伴输入内嵌项目条目（选中双人项目时出现） */
-.proj-item .pp-partner { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line, #e3dfd8); }
+/* R171n 舞伴输入内嵌项目条目（选中双人项目时出现）——独占一行（flex-wrap 换行） */
+.proj-item { flex-wrap: wrap; }
+.proj-item .pp-partner { flex: 1 1 100%; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line, #e3dfd8); }
 .proj-item .pp-partner label { display: block; font-size: .8rem; color: var(--acc, #c0392b); font-weight: 600; margin-bottom: 4px; }
 .proj-item .pp-partner input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line, #ccc);
   border-radius: 8px; background: var(--card, #fff); color: var(--txt, #222); font: inherit; }
