@@ -5352,27 +5352,42 @@ async def api_register_submit(competition_id: int, request: Request = None):
         existing = None
         if mode == "individual":
             existing = db.rowdict(conn.execute(
-                "SELECT id, projects, submit_code FROM registrations WHERE competition_id=? AND name=? "
+                "SELECT id, projects, partners, submit_code FROM registrations WHERE competition_id=? AND name=? "
                 "AND COALESCE(contact_phone,'')=? ORDER BY id LIMIT 1",
                 (competition_id, name, contact_phone)).fetchone())
+        # R171m 按项目舞伴：{"项目编号": "搭档"}，仅收本赛事合法项目；合并时旧值保留、新值覆盖
+        partners = {}
+        for k, v in (m.get("partners") or {}).items():
+            code_k = str(k).strip()
+            val = str(v).strip()
+            if code_k in proj_codes and val:
+                partners[code_k] = val
         if existing:
             merged_ids.append(existing["id"])
             if existing["submit_code"] and existing["submit_code"] not in merged_codes:
                 merged_codes.append(existing["submit_code"])
+            try:
+                raw_old = json.loads(existing["partners"] or "{}")
+                if isinstance(raw_old, dict):
+                    for k, v in raw_old.items():
+                        partners.setdefault(str(k).strip(), str(v).strip())   # 旧值垫底、新值已覆盖
+            except (ValueError, TypeError):
+                pass
             merged = list(dict.fromkeys(
                 [p for p in (existing["projects"] or "").split(",") if p] + projs))
             conn.execute("UPDATE registrations SET gender=?, role=?, partner=?, partner_unit=?, partner_role=?, "
-                         "projects=?, note=? WHERE id=?",
+                         "partners=?, projects=?, note=? WHERE id=?",
                          (gender, str(m.get("role") or "").strip()[:20],
                           str(m.get("partner") or "").strip(), str(m.get("partner_unit") or "").strip(),
                           str(m.get("partner_role") or "").strip()[:20],
+                          json.dumps(partners, ensure_ascii=False),
                           ",".join(merged), note, existing["id"]))
             ins += 1
             continue
         conn.execute(
             "INSERT INTO registrations(competition_id, mode, batch_id, unit, contact_name, contact_phone, "
-            "name, gender, unit_self, role, partner, partner_unit, partner_role, projects, note, submit_code, team_members) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "name, gender, unit_self, role, partner, partner_unit, partner_role, partners, projects, note, submit_code, team_members) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (competition_id, mode, batch_id,
              unit or str(m.get("unit") or "").strip(), contact_name, contact_phone,
              name, gender, str(m.get("unit") or "").strip(),
@@ -5380,6 +5395,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
              str(m.get("partner") or "").strip(),
              str(m.get("partner_unit") or "").strip(),
              str(m.get("partner_role") or "").strip()[:20],
+             json.dumps(partners, ensure_ascii=False),
              ",".join(projs), note, submit_code,
              json.dumps([str(x).strip() for x in (m.get("team_members") or []) if str(x).strip()], ensure_ascii=False)))
         ins += 1
@@ -5518,12 +5534,13 @@ async def api_register_status(competition_id: int, request: Request = None, code
     if not code:
         raise HTTPException(status_code=400, detail="请提供提交码")
     rows = db.rows(db.get_db().execute(
-        "SELECT name, unit, partner, projects, status, review_note, created_at, mode FROM registrations "
+        "SELECT name, unit, partner, partners, projects, status, review_note, created_at, mode FROM registrations "
         "WHERE competition_id=? AND submit_code=? ORDER BY id", (competition_id, code)))
     st_map = {"pending": "待审核", "approved": "已通过", "rejected": "未通过", "imported": "已编入名单"}
     return {"ok": bool(rows), "pnames": _project_names(db.get_db(), competition_id),   # R152：进度表项目显示名称而非编号
             "entries": [
         {"name": r["name"], "unit": r["unit"], "partner": r["partner"],
+         "partners": json.loads(r["partners"] or "{}"),
          "projects": [p for p in (r["projects"] or "").split(",") if p],
          "status": r["status"], "status_label": st_map.get(r["status"], r["status"]),
          "review_note": r["review_note"], "created_at": r["created_at"]} for r in rows]}
@@ -5988,31 +6005,43 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
           partner_unit/partner_role/team_members/submit_code）。
     返回 {entries, persons, rows(created), numbers, next, skipped, unit_conflicts}。
     调用方负责 _audit 和 SSE 发布。"""
-    # ① 重复搭档去重（互报）：同对同项目 → 保留最早，其余整条跳过
-    by_pair = {}
+    # ① 重复搭档去重（互报，R171m 逐项目舞伴）：同一 {选手×搭档×项目} 只编最早一条，
+    #    该条目的其余项目与该选手的其他项目不受影响。
+    def _reg_partners_of(r):
+        try:
+            d = json.loads(r.get("partners") or "{}")
+            return {str(k): str(v).strip() for k, v in d.items() if str(v).strip()} if isinstance(d, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+
+    pform_by_code = {p["code"]: p["pform"] for p in db.rows(conn.execute(
+        "SELECT code, pform FROM projects WHERE competition_id=?", (competition_id,)))}
     ordered = []
     skipped = []
+    seen_pair_proj = {}   # (frozenset({选手,搭档}), 项目) -> 首条报名 id
+    skip_projects = {}    # 报名 id -> {项目编号}（重复搭档的项目不编）
     for r in rows:
         r = dict(r)
-        pn = _reg_norm(r["partner"])
-        if pn:
-            key = frozenset((_reg_norm(r["name"]), pn))
-            projs = {x for x in (r["projects"] or "").split(",") if x}
-            dup = None
-            for prev in by_pair.get(key, []):
-                if projs & {x for x in (prev["projects"] or "").split(",") if x}:
-                    dup = prev
-                    break
-            if dup is not None:
-                skipped.append({"id": r["id"], "name": r["name"], "code": r["submit_code"] or "",
-                                "reason": "重复报名：与 #%d（%s）同一搭档组合且项目相同，未编入"
-                                          % (dup["id"], dup["submit_code"] or "?")})
-                conn.execute("UPDATE registrations SET status='imported', "
-                             "review_note=COALESCE(review_note,'')||?, reviewed_at=datetime('now','localtime') WHERE id=?",
-                             ("｜自动跳过：重复报名（与 #%d 同搭档同项目，未编入）" % dup["id"], r["id"]))
+        projs = [x for x in (r["projects"] or "").split(",") if x]
+        prt = _reg_partners_of(r)
+        for proj in projs:
+            if pform_by_code.get(proj) != "double":
                 continue
-            by_pair.setdefault(key, []).append(r)
+            pn = (prt.get(proj) or r["partner"] or "").strip()
+            if not pn:
+                continue
+            key = (frozenset((_reg_norm(r["name"]), _reg_norm(pn))), proj)
+            if key in seen_pair_proj:
+                first = seen_pair_proj[key]
+                if first != r["id"]:
+                    skip_projects.setdefault(r["id"], set()).add(proj)
+                continue
+            seen_pair_proj[key] = r["id"]
         ordered.append(r)
+    for rid, ps in skip_projects.items():
+        r0 = next((r for r in rows if r["id"] == rid), None)
+        skipped.append({"id": rid, "name": r0["name"] if r0 else "?", "code": (r0["submit_code"] if r0 else "") or "",
+                        "reason": "重复报名：同搭档同项目已有更早条目（未重复编入 %s）" % "、".join(sorted(ps))})
 
     # ② 同人一号分组（按归一姓名），组内按条目序取单位/项目并集
     known = {r["number"] for r in db.rows(conn.execute(
@@ -6034,6 +6063,26 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
     created, used = 0, []
     unit_conflicts = []
     for norm_name, grp in sorted(groups.items(), key=lambda kv: kv[1][0]["id"]):
+        # R171m：组内若没有任何可编项目（互报重复把全部项目跳掉）→ 不占背号；
+        # have 幂等跳过写入 skipped 报告（口径与旧行为一致）
+        pending = []
+        seen_pre = set()
+        for r0 in grp:
+            prt0 = _reg_partners_of(r0)
+            for proj in [x for x in (r0["projects"] or "").split(",") if x]:
+                if proj in skip_projects.get(r0["id"], set()) or proj in seen_pre:
+                    continue
+                if (_reg_norm(r0["name"]), proj) in have:
+                    skipped.append({"id": r0["id"], "name": r0["name"], "code": r0["submit_code"] or "",
+                                    "reason": "项目 %s 已在正式名单中（幂等跳过）" % proj})
+                    continue
+                seen_pre.add(proj)
+                pending.append((r0, proj, prt0))
+        if not pending:
+            for r0 in grp:
+                conn.execute("UPDATE registrations SET status='imported', reviewed_at=datetime('now','localtime') WHERE id=?",
+                             (r0["id"],))
+            continue
         while str(nxt) in known:
             nxt += 1
         num = str(nxt)
@@ -6047,7 +6096,10 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
                                    "kept": unit, "numbers": [r["id"] for r in grp]})
         seen_projs = set()
         for r in grp:
+            prt = _reg_partners_of(r)
             for proj in [x for x in (r["projects"] or "").split(",") if x]:
+                if proj in skip_projects.get(r["id"], set()):
+                    continue
                 if (_reg_norm(r["name"]), proj) in have:
                     skipped.append({"id": r["id"], "name": r["name"], "code": r["submit_code"] or "",
                                     "reason": "项目 %s 已在正式名单中（幂等跳过）" % proj})
@@ -6058,11 +6110,13 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
                                     "reason": "项目 %s 与条目 #%d 重复，未重复编入" % (proj, grp[0]["id"])})
                     continue
                 seen_projs.add(proj)
+                # R171m 按项目舞伴：partners[项目] 优先；单人项目一律无搭档
+                partner_for = "" if pform_by_code.get(proj) != "double" else (prt.get(proj) or r["partner"] or "").strip()
                 cur = conn.execute(
                     "INSERT INTO competitors(competition_id, number, project_code, name, unit, role, partner, partner_unit, partner_role) "
                     "VALUES(?,?,?,?,?,?,?,?,?)",
                     (competition_id, num, proj, r["name"], unit, r["role"],
-                     r["partner"], r["partner_unit"], r["partner_role"]))
+                     partner_for, r["partner_unit"], r["partner_role"]))
                 try:
                     tm = json.loads(r["team_members"] or "[]")
                 except (ValueError, TypeError):
@@ -6076,7 +6130,7 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
                          (r["id"],))
         nxt += 1
     conn.commit()
-    return {"entries": len(rows), "persons": len(groups), "rows": created,
+    return {"entries": len(rows), "persons": len(used), "rows": created,
             "numbers": used[:20], "next": nxt,
             "skipped": skipped, "unit_conflicts": unit_conflicts}
 

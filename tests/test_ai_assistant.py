@@ -324,3 +324,43 @@ def test_competition_delete_cascade(env):
     assert conn.execute("SELECT COUNT(*) c FROM competitions WHERE id=?", (cid,)).fetchone()["c"] == 0
     assert conn.execute("SELECT COUNT(*) c FROM registrations WHERE competition_id=?", (cid,)).fetchone()["c"] == 0, \
         "报名应一并清理（此前会残留孤儿行）"
+
+
+def test_per_project_partners(env):
+    """R171m 按项目舞伴：报名 partners JSON 落库 → 编入按项目写 competitors.partner。"""
+    # 建两个双人项目
+    for nm in ["双人甲项", "双人乙项"]:
+        out = ai_mod.dispatch_tool("project_create",
+                                   {"name": nm, "pform": "double", "dances": "华尔兹"},
+                                   env["cid"], "总管理员")
+        assert out["ok"] is True, out
+    req("POST", "/api/events/%d/registrations/settings" % env["cid"],
+        json={"reg_open": True, "reg_modes": ["individual"], "reg_note": "", "max_projects": 0,
+              "max_unit_entries": 0})
+    # 同一选手报两个双人项目、舞伴不同
+    r = req("POST", "/api/public/events/%d/register" % env["cid"],
+            json={"mode": "individual", "contact_name": "领队P", "contact_phone": "13822222222",
+                  "members": [{"name": "选手P", "gender": "女", "projects": ["1"],
+                               "partners": {}}]})
+    # 项目编号动态——先查项目 code
+    projs = db_module.rows(db_module.get_db().execute(
+        "SELECT code, name FROM projects WHERE competition_id=? AND name IN ('双人甲项','双人乙项')", (env["cid"],)))
+    codes = {x["name"]: x["code"] for x in projs}
+    rid = db_module.rowdict(db_module.get_db().execute(
+        "SELECT id FROM registrations WHERE competition_id=? AND name='选手P'", (env["cid"],)).fetchone())["id"]
+    # 直接 UPDATE partners + projects 模拟前端提交两个双人项目（前端 E2E 已覆盖 UI 路径）
+    conn = db_module.get_db()
+    conn.execute("UPDATE registrations SET projects=?, partners=? WHERE id=?",
+                 (codes["双人甲项"] + "," + codes["双人乙项"],
+                  json.dumps({codes["双人甲项"]: "舞伴一", codes["双人乙项"]: "舞伴二"}), rid))
+    conn.commit()
+    out = ai_mod.dispatch_tool("review_registrations", {"ids": [rid], "action": "approve", "confirm": True},
+                               env["cid"], "总管理员")
+    assert out["ok"] is True, out
+    out = ai_mod.dispatch_tool("convert_registrations", {}, env["cid"], "总管理员")
+    assert out["ok"] is True, out
+    rows = db_module.rows(db_module.get_db().execute(
+        "SELECT project_code, partner FROM competitors WHERE competition_id=? AND name='选手P'", (env["cid"],)))
+    by_code = {x["project_code"]: x["partner"] for x in rows}
+    assert by_code[codes["双人甲项"]] == "舞伴一", by_code
+    assert by_code[codes["双人乙项"]] == "舞伴二", by_code

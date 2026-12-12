@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS registrations (
     gender TEXT DEFAULT '',                    -- R143：性别（男/女）
     unit_self TEXT DEFAULT '',                 -- 选手单位（个人模式可与批次单位不同）
     role TEXT DEFAULT '',                      -- 选手身份（新生/老生等）
-    partner TEXT DEFAULT '',                   -- 搭档姓名
+    partner TEXT DEFAULT '',                   -- 搭档姓名（缺省；按项目覆盖见 partners）
+    partners TEXT DEFAULT '',                  -- R171m：按项目舞伴 JSON（{"项目编号":"搭档"}），仅双人项目
     partner_unit TEXT DEFAULT '',
     partner_role TEXT DEFAULT '',
     projects TEXT DEFAULT '',                  -- 报名项目（逗号分隔项目编号）
@@ -213,6 +214,8 @@ def init_db():
         reg_cols = {r[1] for r in conn.execute("PRAGMA table_info(registrations)")}
         if "gender" not in reg_cols:
             conn.execute("ALTER TABLE registrations ADD COLUMN gender TEXT DEFAULT ''")   # R143：性别
+        if "partners" not in reg_cols:
+            conn.execute("ALTER TABLE registrations ADD COLUMN partners TEXT DEFAULT ''")   # R171m：按项目舞伴（JSON：项目编号→搭档姓名；覆盖 partner 缺省列）
     user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
     if "pw_plain" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN pw_plain TEXT DEFAULT ''")   # R76c：口令留档（设置/重置时同步记录，供口令表导出；与直达链接同库同等保护）

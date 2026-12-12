@@ -414,8 +414,14 @@ function renderList() {
     var badges = '';
     if (cf) badges = '<div style="margin-top:3px">' + cf.types.map(function (x) { return CONFLICT_TAG[x] || ''; }).join(' ') + '</div>';
     var unit = esc(r.unit || r.unit_self || '—');
-    var puLine = (r.partner ? '搭档 ' + esc(r.partner) : '') +
-      (r.partner && (r.unit || r.unit_self) ? ' · ' : '') +
+    /* R171m 按项目舞伴展示：partners 有值的逐项「项目名 搭档 X」；否则回落缺省 partner */
+    var pmap = {};
+    try { pmap = JSON.parse(r.partners || '{}') || {}; } catch (e0) {}
+    var puParts = (r.projects || '').split(',').filter(Boolean)
+      .filter(function (p) { return pmap[p]; })
+      .map(function (p) { return esc(DATA.pnames[p] || p) + ' 搭档 ' + esc(pmap[p]); });
+    var puLine = (puParts.length ? puParts.join('；') : (r.partner ? '搭档 ' + esc(r.partner) : '')) +
+      (r.partner || puParts.length ? ' · ' : '') +
       ((r.unit || r.unit_self) ? '单位 ' + unit : '');
     html += '<tr class="rc-row" data-rid="' + r.id + '">' +
       '<td><input type="checkbox" class="r-sel" data-rid="' + r.id + '"></td>' +

@@ -67,6 +67,7 @@ def tool_registrations_list(conn, comp_id, actor, status="pending", limit=50):
         raise ToolError("NO_DATA", "没有 %s 状态的报名条目" % status)
     return {"status": status, "count": len(rows), "items": [
         {"id": r["id"], "name": r["name"], "contact": r["contact_name"],
+         "partners": json.loads(r["partners"] or "{}") if r["partners"] else {},
          "projects": r.get("projects"), "team_members": r.get("team_members")} for r in rows]}
 
 
