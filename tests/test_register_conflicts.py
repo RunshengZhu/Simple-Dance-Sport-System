@@ -217,16 +217,14 @@ def test_overwrite_partner_and_mutual_dedup(env):
     a_row = db_module.rowdict(conn.execute(
         "SELECT partner FROM registrations WHERE name='选手甲' AND status!='rejected'").fetchone())
     assert a_row["partner"] == "选手丙", "A 的舞伴应被覆盖为 C"
-    for rid in (a_row["id"] for a_row in conn.execute(
-            "SELECT id FROM registrations WHERE name IN ('选手甲','选手乙')")):
-        pass
+    # 只批选手甲的条目——乙已被互报联动自动驳回（保持 rejected）
     ids = [r["id"] for r in conn.execute(
-        "SELECT id FROM registrations WHERE name IN ('选手甲','选手乙')")]
+        "SELECT id FROM registrations WHERE name='选手甲' AND status='pending'")]
     req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": ids, "action": "approve"}, role="admin")
     r = req("POST", "/api/events/%d/registrations/convert" % cid,
             json={"ids": ids}, role="admin").json()
     # 互报去重：同对同项目只编最早（选手甲的行），选手乙的项目1跳过
     assert r["rows"] == 1, r
     comp = db_module.rows(db_module.get_db().execute(
-        "SELECT number, name, partner FROM competitors WHERE competition_id=?", (cid,)))
+        "SELECT name, partner FROM competitors WHERE competition_id=? AND name IN ('选手甲','选手乙')", (cid,)))
     assert len(comp) == 1 and comp[0]["name"] == "选手甲" and comp[0]["partner"] == "选手丙"
