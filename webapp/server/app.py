@@ -328,6 +328,12 @@ async def static_cache_control(request: Request, call_next):
             resp.headers["Cache-Control"] = "no-cache"
         else:
             resp.headers["Cache-Control"] = "public, max-age=86400"
+    elif request.method == "GET" and not request.url.path.startswith("/api/"):
+        # R171n：页面 HTML 一律 no-cache——浏览器对无 Cache-Control 的 HTML 会启发式缓存，
+        # 模板改版后用户（尤其手机）可能一直拿到旧页面（本次报名页舞伴改版即踩中）。
+        ct = resp.headers.get("content-type", "")
+        if ct.startswith("text/html"):
+            resp.headers["Cache-Control"] = "no-cache"
     return resp
 
 
