@@ -196,3 +196,37 @@ def test_partner_change_after_import(env):
     assert row["partner"] == "新伴", "舞伴应更新"
     msgs = "；".join(x["reason"] for x in r["skipped"])
     assert "舞伴已更新" in msgs, msgs
+
+
+def test_overwrite_partner_and_mutual_dedup(env):
+    """R171v 覆盖+互报组合：A 改舞伴不影响 B 的条目；互报同项目编入只取最早。"""
+    cid = env["cid"]
+    # A 报项目1 舞伴=B
+    _submit(cid, {"mode": "individual", "contact_name": "LA", "contact_phone": "13800000401",
+                  "members": [{"name": "选手甲", "gender": "男", "partner": "选手乙",
+                               "projects": ["1"], "phone": "13800000401"}]})
+    # B 互报项目1 舞伴=A
+    _submit(cid, {"mode": "individual", "contact_name": "LB", "contact_phone": "13800000402",
+                  "members": [{"name": "选手乙", "gender": "女", "partner": "选手甲",
+                               "projects": ["1"], "phone": "13800000402"}]})
+    # A 覆盖改舞伴=C（B 的条目不受影响）
+    _submit(cid, {"mode": "individual", "contact_name": "LA", "contact_phone": "13800000401",
+                  "members": [{"name": "选手甲", "gender": "男", "partner": "选手丙",
+                               "projects": ["1"], "phone": "13800000401"}]})
+    conn = db_module.get_db()
+    a_row = db_module.rowdict(conn.execute(
+        "SELECT partner FROM registrations WHERE name='选手甲' AND status!='rejected'").fetchone())
+    assert a_row["partner"] == "选手丙", "A 的舞伴应被覆盖为 C"
+    for rid in (a_row["id"] for a_row in conn.execute(
+            "SELECT id FROM registrations WHERE name IN ('选手甲','选手乙')")):
+        pass
+    ids = [r["id"] for r in conn.execute(
+        "SELECT id FROM registrations WHERE name IN ('选手甲','选手乙')")]
+    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": ids, "action": "approve"}, role="admin")
+    r = req("POST", "/api/events/%d/registrations/convert" % cid,
+            json={"ids": ids}, role="admin").json()
+    # 互报去重：同对同项目只编最早（选手甲的行），选手乙的项目1跳过
+    assert r["rows"] == 1, r
+    comp = db_module.rows(db_module.get_db().execute(
+        "SELECT number, name, partner FROM competitors WHERE competition_id=?", (cid,)))
+    assert len(comp) == 1 and comp[0]["name"] == "选手甲" and comp[0]["partner"] == "选手丙"

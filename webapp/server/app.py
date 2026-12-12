@@ -5378,12 +5378,22 @@ async def api_register_submit(competition_id: int, request: Request = None):
             # 按新提交逐项目一行重插（舞伴按项目带出）；approved/imported 旧行保留（审核历史不破坏）。
             # 沿用最早提交码——旧提交码进度查询不断链。
             old_rows = db.rows(conn.execute(
-                "SELECT id, submit_code, status FROM registrations WHERE competition_id=? AND name=? "
+                "SELECT id, submit_code, status, name, partner, projects FROM registrations WHERE competition_id=? AND name=? "
                 "AND COALESCE(contact_phone,'')=? AND mode='individual'", (competition_id, name, phone)))
+            mutual_ids = []
             for r0 in old_rows:
                 if r0["submit_code"] and r0["submit_code"] not in merged_codes:
                     merged_codes.append(r0["submit_code"])
                 if r0["status"] in ("pending", "rejected"):
+                    # R171w 舞伴互报联动：旧搭档的 pending 互报条目自动驳回（舞伴关系已被主报方变更），
+                    # 管理员可在冲突面板复核；不自动改写对方资料。
+                    conn.execute(
+                        "UPDATE registrations SET status='rejected', "
+                        "review_note=COALESCE(review_note,'')||? , reviewed_at=datetime('now','localtime') "
+                        "WHERE competition_id=? AND name=? AND status='pending' "
+                        "AND COALESCE(partner,'')=? AND id!=?",
+                        ("｜自动驳回：搭档关系已被对方覆盖变更",
+                         competition_id, r0["partner"], r0["name"], r0["id"]))
                     conn.execute("DELETE FROM registrations WHERE id=?", (r0["id"],))
             if merged_codes:
                 submit_code = merged_codes[0]
@@ -6065,6 +6075,19 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
     groups = {}
     for r in ordered:
         groups.setdefault(_reg_norm(r["name"]), []).append(r)
+    # R171w 编入硬校验：同人聚合后的项目数不得超过限报——防跨手机号/跨批次累积超限
+    # （提交端只做单次校验与警告；这里把最后关口收紧，超限整体 400 拒绝编入）
+    _comp_row = db.rowdict(conn.execute(
+        "SELECT reg_max_projects FROM competitions WHERE id=?", (competition_id,)).fetchone())
+    max_p = (_comp_row or {}).get("reg_max_projects") or 0
+    if max_p:
+        for norm_name, grp in groups.items():
+            cnt = len({p for r in grp for p in (r["projects"] or "").split(",") if p})
+            if cnt > max_p:
+                raise HTTPException(
+                    status_code=400,
+                    detail="选手 %s 编入项目 %d 项，超过限报 %d 项——请先驳回/清理其多余报名条目"
+                           % (grp[0]["name"], cnt, max_p))
     created, used = 0, []
     unit_conflicts = []
     for norm_name, grp in sorted(groups.items(), key=lambda kv: kv[1][0]["id"]):
