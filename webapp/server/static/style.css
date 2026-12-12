@@ -1488,6 +1488,12 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
   .proj-item .pp-main { flex: 1 1 100%; }
   .pp-partner-in { width: 100%; }
   .proj-item .pp-main b { font-size: .95rem; }
+  /* R171q：输入字号 ≥16px——低于该值 iOS 聚焦会强制放大页面（错位观感） */
+  #reg-form-card input, #reg-form-card select, #reg-form-card textarea,
+  #reg-form-card .pp-partner-in, .proj-item .pp-partner-in,
+  #reg-form-card .proj-picker .pp-search,
+  #reg-settings input, #reg-settings select, #reg-settings textarea,
+  .reg-grid input, .reg-grid select, .proj-picker .pp-search { font-size: 16px; }
 }
 /* R171p 项目条目单行紧凑：名称+舞种（省略）+双人行内舞伴输入（未勾选置灰） */
 .proj-item { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }   /* R171p 单行紧凑；手机换行 */
