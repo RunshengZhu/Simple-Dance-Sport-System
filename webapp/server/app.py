@@ -5304,10 +5304,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
     contact_phone = str(body.get("contact_phone") or "").strip()
     unit = str(body.get("unit") or "").strip()
     note = str(body.get("note") or "").strip()[:300]
-    if mode == "individual" and not contact_phone:
-        raise HTTPException(status_code=400, detail="请填写联系电话")
-    if mode == "individual" and not contact_name:
-        contact_name = next((str(m.get("name") or "").strip() for m in members if str(m.get("name") or "").strip()), "")
+    # R171t 个人报名以选手为驱动：联系信息即选手信息（姓名/电话来自成员字段）
     if mode == "unit" and (not unit or not contact_name or not contact_phone):
         raise HTTPException(status_code=400, detail="单位报名需填写单位名称、联系人与联系电话")
     batch_id = secrets.token_hex(8)
@@ -5340,10 +5337,13 @@ async def api_register_submit(competition_id: int, request: Request = None):
     for m in members:
         name = str(m.get("name") or "").strip()
         gender = str(m.get("gender") or "").strip()
+        phone = str(m.get("phone") or "").strip()
         if not name:
             problems.append("存在未填写姓名的成员"); continue
         if gender not in ("男", "女"):
             problems.append("%s 性别必填（男/女）" % name); continue
+        if mode == "individual" and not phone:
+            problems.append("%s 请填写联系电话" % name); continue
         projs = [str(x).strip() for x in (m.get("projects") or [])]
         bad = [x for x in projs if x not in proj_codes]
         if not projs:
@@ -5351,7 +5351,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
         if bad:
             problems.append("%s 项目无效: %s" % (name, ",".join(bad[:3]))); continue
         # R143/R171n 去重：同姓名（个人+同手机号 / 单位+同单位批次）→ 本次提交覆盖旧条目（保留审核状态与提交码）
-        dedup_key = (name, contact_phone) if mode == "individual" else (name,)
+        dedup_key = (name, phone) if mode == "individual" else (name,)
         if dedup_key in seen:
             problems.append("%s 本次提交内重复，已合并处理" % name); continue
         seen.add(dedup_key)
@@ -5360,7 +5360,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
             existing = db.rowdict(conn.execute(
                 "SELECT id, projects, partners, submit_code, unit_self FROM registrations WHERE competition_id=? AND name=? "
                 "AND COALESCE(contact_phone,'')=? ORDER BY id LIMIT 1",
-                (competition_id, name, contact_phone)).fetchone())
+                (competition_id, name, phone)).fetchone())
         elif mode == "unit":
             existing = db.rowdict(conn.execute(
                 "SELECT id, projects, partners, submit_code, unit_self FROM registrations WHERE competition_id=? AND name=? "
@@ -5403,7 +5403,9 @@ async def api_register_submit(competition_id: int, request: Request = None):
             "name, gender, unit_self, role, partner, partner_unit, partner_role, partners, projects, note, submit_code, team_members) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (competition_id, mode, batch_id,
-             unit or str(m.get("unit") or "").strip(), contact_name, contact_phone,
+             unit or str(m.get("unit") or "").strip(),
+             name if mode == "individual" else contact_name,
+             phone if mode == "individual" else contact_phone,
              name, gender, str(m.get("unit") or "").strip(),
              str(m.get("role") or "").strip()[:20],
              str(m.get("partner") or "").strip(),

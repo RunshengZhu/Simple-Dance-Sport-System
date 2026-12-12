@@ -49,7 +49,7 @@ def env():
 
 def test_auto_schedule_group_uses_score(env):
     """R158：集体项目（pform=group）自动生成应为评分制；单人/双人保持顺位法。"""
-    cid = req("POST", "/api/events", json={"name": "R158自动赛"}, role="admin").json()["id"]
+    cid = req("POST", "/api/events", json={"name": "R158自动赛", "phone": "13855259357"}, role="admin").json()["id"]
     req("POST", "/api/events/%d/activate" % cid, json={}, role="admin")
     conn = db_module.get_db()
     conn.execute("INSERT INTO projects(competition_id, code, name, pform) VALUES(?,?,?,?)",
@@ -77,29 +77,29 @@ def test_auto_schedule_group_uses_score(env):
 
 def test_register_no_unit_warning(env):
     """R158：个人报名未填单位 → 提交响应带团体分归属警告；填单位则无该警告。"""
-    cid = req("POST", "/api/events", json={"name": "R158警告赛"}, role="admin").json()["id"]
+    cid = req("POST", "/api/events", json={"name": "R158警告赛", "phone": "13853207961"}, role="admin").json()["id"]
     req("POST", "/api/events/%d/activate" % cid, json={}, role="admin")
     req("POST", "/api/events/%d/projects" % cid,
-        json={"name": "警告单项", "pform": "single"}, role="admin")
+        json={"name": "警告单项", "pform": "single", "phone": "13853665599"}, role="admin")
     req("POST", "/api/events/%d/registrations/settings" % cid,
         json={"reg_open": True, "reg_modes": ["individual", "unit"], "reg_note": "",
               "reg_unit_code": "", "max_projects": 0, "max_unit_entries": 0}, role="admin")
     r = req("POST", "/api/public/events/%d/register" % cid,
             json={"mode": "individual", "contact_name": "无单位选手", "contact_phone": "13900000001",
-                  "members": [{"name": "无单位选手", "gender": "女", "projects": ["1"]}]})
+                  "members": [{"name": "无单位选手", "gender": "女", "projects": ["1"], "phone": "13813937736"}]})
     assert r.status_code == 200, r.text
     warnings = r.json()["warnings"]
     assert any("无法计入团体总分" in w and "无单位选手" in w for w in warnings), warnings
     r2 = req("POST", "/api/public/events/%d/register" % cid,
              json={"mode": "individual", "contact_name": "有单位选手", "contact_phone": "13900000002",
-                   "members": [{"name": "有单位选手", "gender": "女", "unit": "丙校", "projects": ["1"]}]})
+                   "members": [{"name": "有单位选手", "gender": "女", "unit": "丙校", "projects": ["1"], "phone": "13885764125"}]})
     assert r2.status_code == 200
     assert not any("无法计入团体总分" in w for w in r2.json()["warnings"])
 
 
 def test_team_entries_skips_unitless(env, monkeypatch):
     """R158：双方均无单位的组合不再产生 unit='' 的团体分；主报单位缺失时归搭档单位。"""
-    cid = req("POST", "/api/events", json={"name": "R158归属赛"}, role="admin").json()["id"]
+    cid = req("POST", "/api/events", json={"name": "R158归属赛", "phone": "13825541694"}, role="admin").json()["id"]
     conn = db_module.get_db()
     conn.execute(
         "INSERT INTO events(competition_id, code, name, project_code, round, scoring_type, status, published, team_mode) "
@@ -129,7 +129,7 @@ def test_team_entries_skips_unitless(env, monkeypatch):
 
 def test_import_accepts_hao_alias(env):
     """R158：自填 CSV 的「背号」列名与模板的「背番号」等效。"""
-    cid = req("POST", "/api/events", json={"name": "R158别名赛"}, role="admin").json()["id"]
+    cid = req("POST", "/api/events", json={"name": "R158别名赛", "phone": "13899773907"}, role="admin").json()["id"]
     csv_body = "背号,姓名,学校/单位,项目编号\n501,别名选手,戊校,XM\n".encode("utf-8")
     r = req("POST", "/api/events/%d/imports/competitors" % cid, content=csv_body, role="admin")
     assert r.status_code == 200 and r.json()["imported"] == 1, r.text

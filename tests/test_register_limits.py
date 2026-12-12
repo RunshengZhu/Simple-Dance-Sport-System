@@ -44,7 +44,7 @@ def _login(slot, payload):
 @pytest.fixture(scope="module", autouse=True)
 def env():
     _login("admin", {"role": "admin", "password": "admin123"})
-    r = req("POST", "/api/events", json={"name": "限报回归赛"}, role="admin")
+    r = req("POST", "/api/events", json={"name": "限报回归赛", "phone": "13812566239"}, role="admin")
     cid = r.json()["id"]
     req("POST", "/api/events/%d/activate" % cid, role="admin")
     for name in ("华尔兹单项", "恰恰单项", "伦巴单项", "团体舞"):
@@ -69,12 +69,12 @@ def test_individual_over_project_limit(env):
     # 限报 2 项，选 3 项 → 400
     r = req("POST", "/api/public/events/%d/register" % cid,
             json={"mode": "individual", "contact_name": "超额选手", "contact_phone": "13800000001",
-                  "members": [{"name": "超额选手", "gender": "男", "projects": ["1", "2", "3"]}]})
+                  "members": [{"name": "超额选手", "gender": "男", "projects": ["1", "2", "3"], "phone": "13893336161"}]})
     assert r.status_code == 400 and "限报 2" in r.text, r.text
     # 2 项 → 通过
     r = req("POST", "/api/public/events/%d/register" % cid,
             json={"mode": "individual", "contact_name": "合规选手", "contact_phone": "13800000002",
-                  "members": [{"name": "合规选手", "gender": "男", "projects": ["1", "2"]}]})
+                  "members": [{"name": "合规选手", "gender": "男", "projects": ["1", "2"], "phone": "13885451836"}]})
     assert r.status_code == 200
 
 
@@ -83,12 +83,12 @@ def test_unit_over_entry_limit(env):
     # 限报 3 条：已有合规选手 1 条（个人不计单位），星海单位报 3 条正好 → 通过
     r = req("POST", "/api/public/events/%d/register" % cid,
             json={"mode": "unit", "unit": "限报测试队", "contact_name": "教练", "contact_phone": "13800000003",
-                  "members": [{"name": "队员甲", "gender": "男", "projects": ["1"]},
-                              {"name": "队员乙", "gender": "女", "projects": ["2"]},
-                              {"name": "队员丙", "gender": "男", "projects": ["3"]}]})
+                  "members": [{"name": "队员甲", "gender": "男", "projects": ["1"], "phone": "13865975598"},
+                              {"name": "队员乙", "gender": "女", "projects": ["2"], "phone": "13883797780"},
+                              {"name": "队员丙", "gender": "男", "projects": ["3"], "phone": "13848597592"}]})
     assert r.status_code == 200, r.text
     # 再报 1 条 → 超出 → 400
     r = req("POST", "/api/public/events/%d/register" % cid,
             json={"mode": "unit", "unit": "限报测试队", "contact_name": "教练", "contact_phone": "13800000003",
-                  "members": [{"name": "队员丁", "gender": "男", "projects": ["1"]}]})
+                  "members": [{"name": "队员丁", "gender": "男", "projects": ["1"], "phone": "13856112053"}]})
     assert r.status_code == 400 and "限报 3" in r.text, r.text

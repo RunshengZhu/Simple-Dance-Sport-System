@@ -52,7 +52,7 @@ def _mkcomp(name="R159队列舞赛"):
     cid = req("POST", "/api/events", json={"name": name}, role="admin").json()["id"]
     req("POST", "/api/events/%d/activate" % cid, json={}, role="admin")
     req("POST", "/api/events/%d/projects" % cid,
-        json={"name": "队列舞公开组", "pform": "group", "dances": ["队列舞"]}, role="admin")
+        json={"name": "队列舞公开组", "pform": "group", "dances": ["队列舞"], "phone": "13896201216"}, role="admin")
     req("POST", "/api/events/%d/registrations/settings" % cid,
         json={"reg_open": True, "reg_modes": ["individual", "unit"], "reg_note": "",
               "reg_unit_code": "", "max_projects": 0, "max_unit_entries": 0}, role="admin")
@@ -73,7 +73,7 @@ def test_register_with_team_members(env):
             json={"mode": "individual", "contact_name": "领队甲", "contact_phone": "13700000001",
                   "members": [{"name": "校队列舞一队", "gender": "女",
                                "team_members": ["舞者甲", "舞者乙", "舞者丙", "舞者丁"],
-                               "projects": ["1"]}]})
+                               "projects": ["1"], "phone": "13837473947"}]})
     assert r.status_code == 200, r.text
     assert not any("未填队员名单" in w for w in r.json()["warnings"])
     row = db_module.rowdict(db_module.get_db().execute(
@@ -83,7 +83,7 @@ def test_register_with_team_members(env):
     # 未填队员名单 → 提醒
     r2 = req("POST", "/api/public/events/%d/register" % cid,
              json={"mode": "individual", "contact_name": "领队乙", "contact_phone": "13700000002",
-                   "members": [{"name": "校队列舞二队", "gender": "女", "projects": ["1"]}]})
+                   "members": [{"name": "校队列舞二队", "gender": "女", "projects": ["1"], "phone": "13831778909"}]})
     assert r2.status_code == 200
     assert any("未填队员名单" in w for w in r2.json()["warnings"])
 
@@ -94,7 +94,7 @@ def test_convert_links_members(env):
     req("POST", "/api/public/events/%d/register" % cid,
         json={"mode": "individual", "contact_name": "领队", "contact_phone": "13700000003",
               "members": [{"name": "星河队列舞队", "gender": "女",
-                           "team_members": ["李一", "王二", "赵三"], "projects": ["1"]}]})
+                           "team_members": ["李一", "王二", "赵三"], "projects": ["1"], "phone": "13899081613"}]})
     rows = db_module.rows(db_module.get_db().execute(
         "SELECT id FROM registrations WHERE competition_id=?", (cid,)))
     req("POST", "/api/events/%d/registrations/review" % cid,
@@ -118,7 +118,8 @@ def test_cert_auto_and_scoring_rank(env):
         req("POST", "/api/public/events/%d/register" % cid,
             json={"mode": "individual", "contact_name": "领队%d" % i,
                   "contact_phone": "1370000010%d" % i,
-                  "members": [{"name": team, "gender": "女", "team_members": members, "projects": ["1"]}]})
+                  "members": [{"name": team, "gender": "女", "phone": "1370000011%d" % i,
+                               "team_members": members, "projects": ["1"]}]})
     rows = db_module.rows(db_module.get_db().execute(
         "SELECT id FROM registrations WHERE competition_id=?", (cid,)))
     req("POST", "/api/events/%d/registrations/review" % cid,

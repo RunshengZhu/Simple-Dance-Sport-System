@@ -56,12 +56,12 @@ def _login(slot, payload):
 def env():
     app_module._seed_default_accounts()   # ASGITransport 不触发 startup——手动播种默认账号
     _login("admin", {"role": "admin", "password": "admin123"})
-    cid = req("POST", "/api/events", json={"name": "R170 AI 赛"}, role="admin").json()["id"]
+    cid = req("POST", "/api/events", json={"name": "R170 AI 赛", "phone": "13819891052"}, role="admin").json()["id"]
     req("POST", "/api/events/%d/activate" % cid, json={}, role="admin")
     req("POST", "/api/events/%d/imports/judges" % cid,
         raw="姓名\n甲裁\n".encode(), role="admin")
     out = ai_mod.dispatch_tool("project_create",
-                               {"name": "测试项目", "pform": "double", "dances": "华尔兹"},
+                               {"name": "测试项目", "pform": "double", "dances": "华尔兹", "phone": "13814857260"},
                                cid, "总管理员")
     assert out["ok"] is True, out
     ai_mod.dispatch_tool("settings_update", {"reg_open": True, "reg_modes": "individual"}, cid, "总管理员")
@@ -106,7 +106,7 @@ def test_write_tool_confirm_gate_and_clamp(env):
               "max_unit_entries": 0})
     r = req("POST", "/api/public/events/%d/register" % env["cid"],
             json={"mode": "individual", "contact_name": "领队", "contact_phone": "13800000000",
-                  "members": [{"name": "选手A", "gender": "男", "projects": ["1"]}]})
+                  "members": [{"name": "选手A", "gender": "男", "projects": ["1"], "phone": "13845505662"}]})
     assert r.status_code == 200, r.text
     rid = db_module.rowdict(db_module.get_db().execute(
         "SELECT id FROM registrations WHERE competition_id=?", (env["cid"],)).fetchone())["id"]
@@ -134,7 +134,7 @@ def test_comp_id_clamped_from_session(env):
     assert out["ok"] is True and out["data"]["total"] == 1
     rr = req("POST", "/api/public/events/%d/register" % env["cid"],
              json={"mode": "individual", "contact_name": "领队B", "contact_phone": "13800000001",
-                   "members": [{"name": "选手B", "gender": "女", "projects": ["1"]}]})
+                   "members": [{"name": "选手B", "gender": "女", "projects": ["1"], "phone": "13813548485"}]})
     assert rr.status_code == 200, rr.text
     out = ai_mod.dispatch_tool("reg_stats", {"comp_id": 999, "evil": 1}, env["cid"], "AI助手")
     assert out["ok"] is True and out["data"]["total"] == 2
@@ -190,20 +190,20 @@ def test_ai_tool_endpoint_via_cookie(env):
     db_module.get_db().execute(
         "UPDATE sessions SET comp_id=? WHERE token=?", (env["cid"], _SESSIONS["admin"]))
     db_module.get_db().commit()
-    r = req("POST", "/api/ai/tool", json={"name": "reg_stats", "args": {"comp_id": 999, "evil": 1}},
+    r = req("POST", "/api/ai/tool", json={"name": "reg_stats", "args": {"comp_id": 999, "evil": 1, "phone": "13800724314"}},
             role="admin", xw=True)
     assert r.status_code == 200
     out = r.json()
     assert out["ok"] is True and out["data"]["total"] >= 0
     # select_playbook 经端点走通：信封含 guide/activate
-    r = req("POST", "/api/ai/tool", json={"name": "select_playbook", "args": {"playbook": "setup-projects"}},
+    r = req("POST", "/api/ai/tool", json={"name": "select_playbook", "args": {"playbook": "setup-projects", "phone": "13819746068"}},
             role="admin", xw=True)
     out = r.json()
     assert out["ok"] is True and "project_create" in out["activate"]
     # compadmin 越权调 total_admin_only 工具 → FORBIDDEN
-    r = req("POST", "/api/ai/tool", json={"name": "create_competition", "args": {"name": "x"}},
+    r = req("POST", "/api/ai/tool", json={"name": "create_competition", "args": {"name": "x", "phone": "13807686332"}},
             role="admin", xw=True)   # admin 是总管理员——改为直接 dispatch 校验
-    out2 = ai_mod.dispatch_tool("create_competition", {"name": "x"}, env["cid"], "aitest", is_total_admin=False)
+    out2 = ai_mod.dispatch_tool("create_competition", {"name": "x", "phone": "13869871497"}, env["cid"], "aitest", is_total_admin=False)
     assert out2["ok"] is False and out2["error"]["code"] == "FORBIDDEN"
 
 
@@ -302,10 +302,10 @@ def test_ai_context_strict_no_global_fallback(env):
 def test_competition_delete_cascade(env):
     """competition_delete：confirm 门 + 级联删除（含 registrations/users 孤儿清理）。"""
     # 造一个可删赛事
-    r = req("POST", "/api/events", json={"name": "待删赛"}, role="admin")
+    r = req("POST", "/api/events", json={"name": "待删赛", "phone": "13820244201"}, role="admin")
     cid = r.json()["id"]
     out = ai_mod.dispatch_tool("project_create",
-                               {"name": "待删项目", "pform": "double", "dances": "华尔兹"},
+                               {"name": "待删项目", "pform": "double", "dances": "华尔兹", "phone": "13878620173"},
                                cid, "总管理员")
     assert out["ok"] is True, out
     _st = req("POST", "/api/events/%d/registrations/settings" % cid,
@@ -314,7 +314,7 @@ def test_competition_delete_cascade(env):
     assert _st.status_code == 200, "settings 失败: " + _st.text
     rr = req("POST", "/api/public/events/%d/register" % cid,
              json={"mode": "individual", "contact_name": "领队", "contact_phone": "13811111111",
-                   "members": [{"name": "选手X", "gender": "男", "projects": ["1"]}]})
+                   "members": [{"name": "选手X", "gender": "男", "projects": ["1"], "phone": "13822220000"}]})
     assert rr.status_code == 200, rr.text
     out = ai_mod.dispatch_tool("competition_delete", {"cid": cid}, env["cid"], "总管理员")
     assert out["ok"] is False and out["error"]["code"] == "CONFIRM_REQUIRED"
@@ -340,7 +340,7 @@ def test_per_project_partners(env):
     # 同一选手报两个双人项目、舞伴不同
     r = req("POST", "/api/public/events/%d/register" % env["cid"],
             json={"mode": "individual", "contact_name": "领队P", "contact_phone": "13822222222",
-                  "members": [{"name": "选手P", "gender": "女", "projects": ["1"],
+                  "members": [{"name": "选手P", "gender": "女", "phone": "13822222222", "projects": ["1"],
                                "partners": {}}]})
     # 项目编号动态——先查项目 code
     projs = db_module.rows(db_module.get_db().execute(

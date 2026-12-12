@@ -46,11 +46,11 @@ def _login(slot, payload):
 @pytest.fixture(scope="module", autouse=True)
 def env():
     _login("admin", {"role": "admin", "password": "admin123"})
-    r = req("POST", "/api/events", json={"name": "报名v2赛", "date": "", "location": ""}, role="admin")
+    r = req("POST", "/api/events", json={"name": "报名v2赛", "date": "", "location": "", "phone": "13804512651"}, role="admin")
     cid = r.json()["id"]
     req("POST", "/api/events/%d/activate" % cid, role="admin")
-    req("POST", "/api/events/%d/projects" % cid, json={"name": "新生平四单项", "pform": "double"}, role="admin")
-    req("POST", "/api/events/%d/projects" % cid, json={"name": "新生伦巴单项", "pform": "double"}, role="admin")
+    req("POST", "/api/events/%d/projects" % cid, json={"name": "新生平四单项", "pform": "double", "phone": "13844284655"}, role="admin")
+    req("POST", "/api/events/%d/projects" % cid, json={"name": "新生伦巴单项", "pform": "double", "phone": "13838778913"}, role="admin")
     r = req("POST", "/api/events/%d/registrations/settings" % cid,
             json={"reg_open": True, "reg_modes": ["individual", "unit"], "reg_note": "", "reg_unit_code": ""},
             role="admin")
@@ -72,16 +72,16 @@ def test_individual_gender_required_and_dedup(env):
     cid = env["cid"]
     r = req("POST", "/api/public/events/%d/register" % cid,
             json={"mode": "individual", "contact_name": "张三", "contact_phone": "13800000102",
-                  "members": [{"name": "张三", "role": "新生", "projects": ["1"]}]})
+                  "members": [{"name": "张三", "role": "新生", "projects": ["1"], "phone": "13886176023"}]})
     assert r.status_code == 400 and "性别" in r.text   # 缺性别
     r = req("POST", "/api/public/events/%d/register" % cid,
             json={"mode": "individual", "contact_name": "李星辰", "contact_phone": "13800000101",
-                  "members": [{"name": "李星辰", "gender": "男", "partner": "武文婕", "projects": ["1"]}]})
+                  "members": [{"name": "李星辰", "gender": "男", "partner": "武文婕", "projects": ["1"], "phone": "13879095366"}]})
     assert r.status_code == 200
     # 重提交同姓名+同联系方式 → 项目并集合并（1+2）；同项目舞伴新值覆盖
     r = req("POST", "/api/public/events/%d/register" % cid,
             json={"mode": "individual", "contact_name": "李星辰", "contact_phone": "13800000101",
-                  "members": [{"name": "李星辰", "gender": "男", "partner": "武文婕", "projects": ["1", "2"]}]})
+                  "members": [{"name": "李星辰", "gender": "男", "partner": "武文婕", "projects": ["1", "2"], "phone": "13879095366"}]})
     assert r.status_code == 200
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     rows = [x for x in d["rows"] if x["name"] == "李星辰"]
@@ -94,7 +94,7 @@ def test_resubmit_returns_persisted_code_r148(env):
     旧实现返回新生成但未落库的码，选手凭它查询永远「未找到」（幽灵码）。"""
     cid = env["cid"]
     body = {"mode": "individual", "contact_name": "码回归", "contact_phone": "13800000148",
-            "members": [{"name": "码回归", "gender": "女", "projects": ["1"]}]}
+            "members": [{"name": "码回归", "gender": "女", "projects": ["1"], "phone": "13896911235"}]}
     r1 = req("POST", "/api/public/events/%d/register" % cid, json=body)
     assert r1.status_code == 200
     code1 = r1.json()["submit_code"]
@@ -124,14 +124,14 @@ def test_unit_manager_link_flow(env):
     r = req("GET", "/competitions/%d/unit-register/%s/badtoken" % (cid, unit_enc))
     assert r.status_code in (302, 403)
     r2 = req("POST", "/api/public/events/%d/unit-register/%s/badtoken" % (cid, unit_enc),
-             json={"contact_name": "x", "contact_phone": "y", "members": [{"name": "a", "gender": "男", "projects": ["1"]}]})
+             json={"contact_name": "x", "contact_phone": "y", "members": [{"name": "a", "gender": "男", "projects": ["1"], "phone": "13853790691"}]})
     assert r2.status_code == 403
     # 提交 + 去重合并
     r = req("POST", api, json={"contact_name": "王领队", "contact_phone": "139",
-                               "members": [{"name": "胡一帆", "gender": "男", "partner": "潘迪", "projects": ["1"]}]})
+                               "members": [{"name": "胡一帆", "gender": "男", "partner": "潘迪", "projects": ["1"], "phone": "13857959122"}]})
     assert r.status_code == 200 and r.json()["added"] == 1
     r = req("POST", api, json={"contact_name": "王领队", "contact_phone": "139",
-                               "members": [{"name": "胡一帆", "gender": "男", "partner": "潘迪", "projects": ["1", "2"]}]})
+                               "members": [{"name": "胡一帆", "gender": "男", "partner": "潘迪", "projects": ["1", "2"], "phone": "13857959122"}]})
     assert r.status_code == 200 and r.json()["updated"] == 1
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     row = [x for x in d["rows"] if x["name"] == "胡一帆"][0]
@@ -142,5 +142,5 @@ def test_unit_manager_link_flow(env):
     assert r.status_code == 200 and r.json()["added"] == 1
     # 缺性别被拒：全条目均无效时 400（问题列表在 detail 中）
     r = req("POST", api, json={"contact_name": "王", "contact_phone": "139",
-                               "members": [{"name": "无性别", "partner": "", "projects": ["1"]}]})
+                               "members": [{"name": "无性别", "partner": "", "projects": ["1"], "phone": "13867604485"}]})
     assert r.status_code == 400 and "性别" in r.text

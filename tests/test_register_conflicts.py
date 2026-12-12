@@ -52,7 +52,7 @@ def _login(slot, payload):
 @pytest.fixture(scope="module", autouse=True)
 def env():
     _login("admin", {"role": "admin", "password": "admin123"})
-    r = req("POST", "/api/events", json={"name": "去重回归赛", "date": "", "location": ""}, role="admin")
+    r = req("POST", "/api/events", json={"name": "去重回归赛", "date": "", "location": "", "phone": "13806776896"}, role="admin")
     cid = r.json()["id"]
     req("POST", "/api/events/%d/activate" % cid, role="admin")
     for name, pf in (("华尔兹单项", "double"), ("恰恰单项", "double"), ("团体舞", "group")):
@@ -75,11 +75,11 @@ def test_mutual_registration_flags_and_dedup(env):
     # S1: 陈冠希+林小夏 华尔兹（单位星海）
     r1 = _submit(cid, {"mode": "individual", "contact_name": "陈冠希", "contact_phone": "13811111111",
                        "members": [{"name": "陈冠希", "gender": "男", "partner": "林小夏",
-                                    "unit": "星海舞蹈俱乐部", "projects": ["1"]}]})
+                                    "unit": "星海舞蹈俱乐部", "projects": ["1"], "phone": "13801575153"}]})
     assert r1["warnings"] == []
     # S2: 林小夏+陈冠希 华尔兹（互报——不同手机号）
     r2 = _submit(cid, {"mode": "individual", "contact_name": "林小夏", "contact_phone": "13822222222",
-                       "members": [{"name": "林小夏", "gender": "女", "partner": "陈冠希", "projects": ["1"]}]})
+                       "members": [{"name": "林小夏", "gender": "女", "partner": "陈冠希", "projects": ["1"], "phone": "13823758032"}]})
     assert any("搭档" in w for w in r2["warnings"]), r2
     # 审核列表冲突映射
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
@@ -111,11 +111,11 @@ def test_unit_conflict_keeps_first_unit(env):
     # S3: 单位 星海 报 吴悠 恰恰
     _submit(cid, {"mode": "unit", "unit": "星海舞蹈俱乐部", "contact_name": "星海刘教练",
                   "contact_phone": "13833333333",
-                  "members": [{"name": "吴悠", "gender": "男", "projects": ["2"]}]})
+                  "members": [{"name": "吴悠", "gender": "男", "projects": ["2"], "phone": "13832498006"}]})
     # S4: 单位 蓝天 也报 吴悠 恰恰（跨单位）
     r = _submit(cid, {"mode": "unit", "unit": "蓝天艺术团", "contact_name": "蓝天黄老师",
                       "contact_phone": "13844444444",
-                      "members": [{"name": "吴悠", "gender": "男", "projects": ["2"]}]})
+                      "members": [{"name": "吴悠", "gender": "男", "projects": ["2"], "phone": "13832498006"}]})
     assert any("单位" in w for w in r["warnings"]), r
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     wu = [r0 for r0 in d["rows"] if r0["name"] == "吴悠" and r0["status"] == "pending"]
@@ -136,9 +136,9 @@ def test_same_person_multi_project_one_number(env):
     cid = env["cid"]
     # 同手机号两项目 → 提交合并一条两项目 → 编入同人一号两行
     _submit(cid, {"mode": "individual", "contact_name": "郑凯", "contact_phone": "13855555555",
-                  "members": [{"name": "郑凯", "gender": "男", "partner": "王悦", "projects": ["1"]}]})
+                  "members": [{"name": "郑凯", "gender": "男", "partner": "王悦", "projects": ["1"], "phone": "13813647293"}]})
     _submit(cid, {"mode": "individual", "contact_name": "郑凯", "contact_phone": "13855555555",
-                  "members": [{"name": "郑凯", "gender": "男", "partner": "李梅", "projects": ["2"]}]})
+                  "members": [{"name": "郑凯", "gender": "男", "partner": "李梅", "projects": ["2"], "phone": "13813647293"}]})
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     zk = [r0 for r0 in d["rows"] if r0["name"] == "郑凯"]
     assert len(zk) == 1 and set(zk[0]["projects"].split(",")) == {"1", "2"}, zk
@@ -152,15 +152,15 @@ def test_same_person_multi_project_one_number(env):
 def test_imported_conflict_and_idempotent_convert(env):
     cid = env["cid"]
     _submit(cid, {"mode": "individual", "contact_name": "刘强", "contact_phone": "13866666666",
-                  "members": [{"name": "刘强", "gender": "男", "projects": ["1"]}]})
+                  "members": [{"name": "刘强", "gender": "男", "projects": ["1"], "phone": "13869972702"}]})
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     lid = next(r0["id"] for r0 in d["rows"] if r0["name"] == "刘强")
     req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid], "action": "approve"}, role="admin")
     r = req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": [lid]}, role="admin").json()
     assert r["rows"] == 1
-    # 编入后再报同项目（不同手机号）→「已在名单」冲突
+    # 编入后再报同项目（另一领队代报——成员电话不同）→「已在名单」冲突
     r2 = _submit(cid, {"mode": "individual", "contact_name": "刘强2", "contact_phone": "13877777777",
-                       "members": [{"name": "刘强", "gender": "男", "projects": ["1"]}]})
+                       "members": [{"name": "刘强", "gender": "男", "projects": ["1"], "phone": "13877777777"}]})
     assert any("名单" in w for w in r2["warnings"]), r2
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     lid2 = next(r0["id"] for r0 in d["rows"] if r0["name"] == "刘强" and r0["status"] == "pending")
