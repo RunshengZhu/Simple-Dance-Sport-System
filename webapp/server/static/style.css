@@ -1483,15 +1483,8 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
 .pp-req::after { content: " *"; }
 .pform-hint { border-left: 3px solid var(--warn, #d97706); padding: 4px 8px; margin: 4px 0; font-size: .85rem; }
 @media (max-width: 640px) {
-  .pp-list { max-height: 320px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-  /* 手机两行式：首行名称+舞种，次行全宽舞伴输入 */
-  .proj-item .pp-main { flex: 1 1 100%; }
-  .pp-partner-in { width: 100%; }
-  .proj-item .pp-main b { font-size: .95rem; }
   /* R171q：输入字号 ≥16px——低于该值 iOS 聚焦会强制放大页面（错位观感） */
   #reg-form-card input, #reg-form-card select, #reg-form-card textarea,
-  #reg-form-card .pp-partner-in, .proj-item .pp-partner-in,
-  #reg-form-card .proj-picker .pp-search,
   #reg-settings input, #reg-settings select, #reg-settings textarea,
   .reg-grid input, .reg-grid select, .proj-picker .pp-search { font-size: 16px; }
 }
@@ -1929,4 +1922,17 @@ body.screen main { height: 100vh !important; }
 /* —— R160 报名管理：项目行「报名数」手机卡片化后加标签（原孤立数字 0 无上下文） —— */
 @media (max-width: 640px) {
   #proj-list .cnt-cell::before { content: "报名数："; color: var(--muted); }
+}
+
+/* —— R171m/R171q 报名页窄屏（规则须置于桌面 .proj-item .pp-main 之后，后者才不致覆盖） —— */
+@media (max-width: 640px) {
+  .pp-list { max-height: 320px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .proj-item .pp-main { flex: 1 1 100%; }   /* 手机两行式：首行名称+舞种，次行全宽舞伴输入 */
+  .pp-partner-in { width: 100%; font-size: 16px; }
+  .proj-item .pp-main b { font-size: .95rem; }
+  #reg-form-card input, #reg-form-card select, #reg-form-card textarea,
+  #reg-form-card .pp-partner-in, .proj-item .pp-partner-in,
+  #reg-form-card .proj-picker .pp-search,
+  #reg-settings input, #reg-settings select, #reg-settings textarea,
+  .reg-grid input, .reg-grid select, .proj-picker .pp-search { font-size: 16px; }
 }
