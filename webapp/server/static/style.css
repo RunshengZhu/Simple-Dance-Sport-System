@@ -1483,7 +1483,7 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
 .pp-req::after { content: " *"; }
 .pform-hint { border-left: 3px solid var(--warn, #d97706); padding: 4px 8px; margin: 4px 0; font-size: .85rem; }
 @media (max-width: 640px) {
-  .pp-list { max-height: 260px; }
+  .pp-list { max-height: 260px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
   .proj-item .pp-main b { font-size: .95rem; }
 }
 .proj-item input[type="checkbox"] { flex: 0 0 auto; margin: 0; }
