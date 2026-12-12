@@ -1484,15 +1484,24 @@ details.res-card > summary .rb-name { font-weight: 700; font-size: 15px; }
 .pform-hint { border-left: 3px solid var(--warn, #d97706); padding: 4px 8px; margin: 4px 0; font-size: .85rem; }
 @media (max-width: 640px) {
   .pp-list { max-height: 320px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  /* 手机两行式：首行名称+舞种，次行全宽舞伴输入 */
+  .proj-item .pp-main { flex: 1 1 100%; }
+  .pp-partner-in { width: 100%; }
   .proj-item .pp-main b { font-size: .95rem; }
 }
-/* R171n 舞伴输入内嵌项目条目（选中双人项目时出现）——独占一行（flex-wrap 换行） */
-.proj-item { flex-wrap: wrap; }
-.proj-item .pp-partner { flex: 1 1 100%; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line, #e3dfd8); }
-.proj-item .pp-partner label { display: block; font-size: .8rem; color: var(--acc, #c0392b); font-weight: 600; margin-bottom: 4px; }
-.proj-item .pp-partner input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line, #ccc);
+/* R171p 项目条目单行紧凑：名称+舞种（省略）+双人行内舞伴输入（未勾选置灰） */
+.proj-item { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }   /* R171p 单行紧凑；手机换行 */
+.proj-item .pp-check { flex: 0 0 auto; }
+.proj-item .pp-main { flex: 1; display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; }
+.proj-item .pp-main b { white-space: nowrap; }
+.pp-dances { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted, #888); font-size: .82rem; }
+.proj-item .pp-partner { flex: 0 0 auto; display: flex; align-items: center; }
+.pp-partner-in { width: 9.5em; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--line, #ccc);
   border-radius: 8px; background: var(--card, #fff); color: var(--txt, #222); font: inherit; }
-.proj-item.on .pp-partner input { border-color: var(--acc, #c0392b); }
+.pp-partner-in:focus { border-color: var(--acc, #c0392b); outline: none; }
+.pp-partner-in:disabled { opacity: .4; background: var(--gray-soft, #f1efe9); }
+@media (max-width: 640px) { .pp-partner-in { width: 7.2em; } }
 .proj-item input[type="checkbox"] { flex: 0 0 auto; margin: 0; }
 #reg-form-card .proj-item input[type="checkbox"] { width: 18px; }
 #reg-form-card .proj-picker .pp-search { width: 100%; }

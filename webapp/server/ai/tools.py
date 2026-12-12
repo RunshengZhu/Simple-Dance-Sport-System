@@ -255,7 +255,8 @@ def tool_projects_batch_generate(conn, comp_id, actor, groups=None, name_tpl="",
     names = {r["name"] for r in db.rows(conn.execute(
         "SELECT name FROM projects WHERE competition_id=?", (comp_id,)))}
     dances_s = ",".join(dict.fromkeys(x.strip() for x in re.split("[,，]", dances or "") if x.strip()))[:200]
-    dance_list = [x.strip() for x in re.split("[,，]", dances or "") if x.strip()]
+    dances_s = dances_s.replace("捷舞", "牛仔")   # R171p：Jive 规范中文名
+    dance_list = [x.strip().replace("捷舞", "牛仔") for x in re.split("[,，]", dances or "") if x.strip()]
     created, skipped = [], []
     nxt = 1
     while str(nxt) in codes:

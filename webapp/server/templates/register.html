@@ -133,24 +133,22 @@ function projPicker(selected, onChange, partnerStore) {
       if (katSel !== 'all' && p.category !== katSel) return;
       n += 1;
       var on = selected.indexOf(p.code) > -1;
-      /* R157：形式未设是管理端数据提示，不再展示给报名者 */
-      var formTag = p.pform
-        ? '<span class="tag ' + (p.pform === 'group' ? 'acc' : '') + '">' + esc(p.pform_label || p.pform) + '</span>'
-        : '';
+      var isD = p.pform === 'double';
       var row = el('div', 'proj-item' + (on ? ' on' : '') + ((!on && full) ? ' full' : '') + (p.is_group ? ' group' : ''));
       row.dataset.code = p.code;
       row.setAttribute('role', 'checkbox');
       row.setAttribute('aria-checked', on ? 'true' : 'false');
       row.setAttribute('tabindex', '0');
+      /* R171p 单行紧凑：名称 + 舞种（溢出省略）；双人项目行内直接给舞伴输入
+         （未勾选置灰占位——勾选/取消都不改变行高，桌面点击不再跳动） */
       row.innerHTML =
         '<span class="pp-check" aria-hidden="true">' + (on ? '✓' : '') + '</span>' +
-        '<span class="pp-main"><span class="pp-name"><b>' + esc(p.name) + '</b>' + formTag +
-        (p.category ? '<span class="tag">' + esc(p.category) + '</span>' : '') +
-        (p.is_group ? '<span class="tag acc">集体</span>' : '') + '</span>' +
-        '<span class="muted pp-dances">' +
-        ((p.dances && p.dances.length) ? '舞种：' + esc(p.dances.join('、')) : '') +
-        (p.note ? (p.dances && p.dances.length ? ' · ' : '') + esc(p.note) : '') +
-        ((p.dances && p.dances.length) || p.note ? '' : '（舞种未标注）') + '</span></span>';
+        '<span class="pp-main"><b>' + esc(p.name) + '</b>' +
+        ((p.dances && p.dances.length) ? '<span class="pp-dances">舞种 ' + esc(p.dances.join('、')) + '</span>' : '') +
+        '</span>' +
+        (isD ? '<span class="pp-partner"><input class="pp-partner-in" data-code="' + p.code +
+              '" aria-label="' + esc(p.name) + ' 的舞伴" placeholder="舞伴" value="' + esc(partnerStore[p.code] || '') + '"' +
+              (on ? '' : ' disabled title="勾选该双人项目后填写舞伴"') + '></span>' : '');
       function toggle() {
         if (!on && full) {
           count.textContent = '已达每人限报 ' + MAXP + ' 项——如需调整请先取消已选项目';
@@ -163,19 +161,14 @@ function projPicker(selected, onChange, partnerStore) {
         paint();
         if (onChange) onChange(selected);
       }
-      /* R171n 舞伴输入直接放在项目条目内（双人项目选中时出现），值存 partnerStore */
-      if (on && p.pform === 'double') {
-        row.innerHTML += '<div class="pp-partner" onclick="event.stopPropagation()">' +
-          '<label>' + esc(p.name) + ' 的舞伴 *</label>' +
-          '<input class="pp-partner-in" data-code="' + p.code + '" placeholder="该项目舞伴姓名" value="' +
-          esc(partnerStore[p.code] || '') + '"></div>';
-      }
       row.onclick = toggle;
       row.onkeydown = function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(); } };
       list.appendChild(row);
       var pin = row.querySelector('.pp-partner-in');
       if (pin) {
-        pin.onclick = function (e) { e.stopPropagation(); };
+        ['click', 'keydown', 'keyup', 'keypress'].forEach(function (t) {
+          pin.addEventListener(t, function (e) { e.stopPropagation(); });
+        });
         pin.oninput = function (e) { partnerStore[e.target.dataset.code] = e.target.value; };
       }
     });
@@ -284,8 +277,7 @@ function addMember() {
     var hint = d.querySelector('.pform-hint');
     if (hint) {
       hint.style.display = (hasGroup || hasDouble) ? '' : 'none';
-      hint.textContent = hasDouble ? '⚠️ 已勾选双人项目——在上方对应项目条目内填写舞伴（不同项目可不同）。' :
-        (hasGroup ? '已勾选集体/队列舞项目——以队伍为单位报名（队名填姓名列），按评分计名次，全队均可获荣誉证书。' : '');
+      hint.textContent = hasGroup ? '已勾选集体/队列舞项目——以队伍为单位报名（队名填姓名列），按评分计名次，全队均可获荣誉证书。' : '';
     }
     var box = d.querySelector('.team-box');
     var nl = d.querySelector('.m-name-label');
@@ -350,7 +342,7 @@ document.getElementById('reg-submit').onclick = async function () {
     if (!gender) okForm = false;
     var partnersMap = {}, firstPartner = '';
     /* R171n 以 DOM 为准：直接读项目条目内嵌的舞伴输入（render 时只挂在已选双人项目上） */
-    row.querySelectorAll('.pp-partner input').forEach(function (i) {
+    row.querySelectorAll('.proj-item.on .pp-partner input').forEach(function (i) {
       var c = i.dataset.code, v = i.value.trim();
       var p0 = PROJECTS.filter(function (p) { return p.code === c; })[0];
       if (!p0 || p0.pform !== 'double') return;
