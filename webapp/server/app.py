@@ -6059,7 +6059,7 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
             pass
     nxt = int(start_number) if start_number and str(start_number).isdigit() and int(start_number) > 0 else maxn + 1
     existing_comps = db.rows(conn.execute(
-        "SELECT name, project_code FROM competitors WHERE competition_id=?", (competition_id,)))
+        "SELECT name, project_code, number, partner FROM competitors WHERE competition_id=?", (competition_id,)))
     have = {(_reg_norm(c["name"]), c["project_code"]) for c in existing_comps}
 
     groups = {}
@@ -6068,8 +6068,7 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
     created, used = 0, []
     unit_conflicts = []
     for norm_name, grp in sorted(groups.items(), key=lambda kv: kv[1][0]["id"]):
-        # R171m：组内若没有任何可编项目（互报重复把全部项目跳掉）→ 不占背号；
-        # have 幂等跳过写入 skipped 报告（口径与旧行为一致）
+        # R171m：组内若没有任何可编项目（互报重复把全部项目跳掉）→ 不占背号
         pending = []
         seen_pre = set()
         for r0 in grp:
@@ -6077,9 +6076,25 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
             for proj in [x for x in (r0["projects"] or "").split(",") if x]:
                 if proj in skip_projects.get(r0["id"], set()) or proj in seen_pre:
                     continue
-                if (_reg_norm(r0["name"]), proj) in have:
-                    skipped.append({"id": r0["id"], "name": r0["name"], "code": r0["submit_code"] or "",
-                                    "reason": "项目 %s 已在正式名单中（幂等跳过）" % proj})
+                exist_row = next((c for c in existing_comps
+                                  if _reg_norm(c["name"]) == _reg_norm(r0["name"])
+                                  and c["project_code"] == proj), None)
+                if exist_row is not None:
+                    # R171v 编入幂等升级：已在名单 → 更新舞伴（编入后改舞伴生效），背号不变
+                    partner_for = ""
+                    if pform_by_code.get(proj) == "double":
+                        partner_for = (prt0.get(proj) or r0["partner"] or "").strip()
+                    old_pt = (exist_row["partner"] or "").strip()
+                    if partner_for and old_pt != partner_for:
+                        conn.execute(
+                            "UPDATE competitors SET partner=? WHERE competition_id=? AND number=? AND project_code=?",
+                            (partner_for, competition_id, exist_row["number"], proj))
+                        skipped.append({"id": r0["id"], "name": r0["name"], "code": r0["submit_code"] or "",
+                                        "reason": "舞伴已更新：%s → %s（背号 %s 不变）"
+                                                  % (old_pt or "无", partner_for, exist_row["number"])})
+                    else:
+                        skipped.append({"id": r0["id"], "name": r0["name"], "code": r0["submit_code"] or "",
+                                        "reason": "项目 %s 已在正式名单中（幂等跳过）" % proj})
                     continue
                 seen_pre.add(proj)
                 pending.append((r0, proj, prt0))
@@ -6105,18 +6120,35 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
             for proj in [x for x in (r["projects"] or "").split(",") if x]:
                 if proj in skip_projects.get(r["id"], set()):
                     continue
-                if (_reg_norm(r["name"]), proj) in have:
-                    skipped.append({"id": r["id"], "name": r["name"], "code": r["submit_code"] or "",
-                                    "reason": "项目 %s 已在正式名单中（幂等跳过）" % proj})
+                # R171m 按项目舞伴：partners[项目] 优先；单人项目一律无搭档
+                partner_for = "" if pform_by_code.get(proj) != "double" else (prt.get(proj) or r["partner"] or "").strip()
+                key = (_reg_norm(r["name"]), proj)
+                if key in have:
+                    # R171v 编入幂等升级：选手+项目已在名单 → 更新舞伴（编入后改舞伴生效），不重复建行
+                    import logging as _lg
+                    _lg.getLogger("uvicorn.error").warning(
+                        "DBG-HAVE key=%s pfor=%s", key, partner_for)
+                    exist = next((c for c in existing_comps
+                                  if _reg_norm(c["name"]) == key[0] and c["project_code"] == proj), None)
+                    old_pt = (exist["partner"] or "").strip() if exist else ""
+                    _lg.getLogger("uvicorn.error").warning("DBG-HAVE old_pt=%s", old_pt)
+                    if partner_for and old_pt != partner_for:
+                        conn.execute(
+                            "UPDATE competitors SET partner=? WHERE competition_id=? AND name=? AND project_code=?",
+                            (partner_for, competition_id, r["name"], proj))
+                        skipped.append({"id": r["id"], "name": r["name"], "code": r["submit_code"] or "",
+                                        "reason": "舞伴已更新：%s → %s（背号 %s 不变）"
+                                                  % (old_pt or "无", partner_for, exist["number"])})
+                    else:
+                        skipped.append({"id": r["id"], "name": r["name"], "code": r["submit_code"] or "",
+                                        "reason": "项目 %s 已在正式名单中（幂等跳过）" % proj})
                     continue
-                have.add((_reg_norm(r["name"]), proj))
+                have.add(key)
                 if proj in seen_projs:
                     skipped.append({"id": r["id"], "name": r["name"], "code": r["submit_code"] or "",
                                     "reason": "项目 %s 与条目 #%d 重复，未重复编入" % (proj, grp[0]["id"])})
                     continue
                 seen_projs.add(proj)
-                # R171m 按项目舞伴：partners[项目] 优先；单人项目一律无搭档
-                partner_for = "" if pform_by_code.get(proj) != "double" else (prt.get(proj) or r["partner"] or "").strip()
                 cur = conn.execute(
                     "INSERT INTO competitors(competition_id, number, project_code, name, unit, role, partner, partner_unit, partner_role) "
                     "VALUES(?,?,?,?,?,?,?,?,?)",

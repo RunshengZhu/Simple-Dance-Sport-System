@@ -168,3 +168,31 @@ def test_imported_conflict_and_idempotent_convert(env):
     req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid2], "action": "approve"}, role="admin")
     r3 = req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": [lid2]}, role="admin").json()
     assert r3["rows"] == 0 and len(r3["skipped"]) == 1 and "已在正式名单" in r3["skipped"][0]["reason"], r3
+
+
+def test_partner_change_after_import(env):
+    """R171v 编入后修改舞伴：新条目编入幂等时更新既有行舞伴（背号不变）。"""
+    cid = env["cid"]
+    _submit(cid, {"mode": "individual", "contact_name": "领队", "contact_phone": "13866666666",
+                  "members": [{"name": "改伴选手", "gender": "男", "partner": "老伴",
+                               "projects": ["1"], "phone": "13899999999"}]})
+    d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
+    lid = next(r0["id"] for r0 in d["rows"] if r0["name"] == "改伴选手")
+    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid], "action": "approve"}, role="admin")
+    req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": [lid]}, role="admin")
+    num = db_module.rowdict(db_module.get_db().execute(
+        "SELECT number, partner FROM competitors WHERE competition_id=? AND name='改伴选手'", (cid,)).fetchone())
+    # 改舞伴重提交（同选手同电话 → 覆盖 pending 行；舞伴变为新伴）
+    _submit(cid, {"mode": "individual", "contact_name": "领队", "contact_phone": "13866666666",
+                  "members": [{"name": "改伴选手", "gender": "男", "partner": "新伴",
+                               "projects": ["1"], "phone": "13899999999"}]})
+    d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
+    lid2 = next(r0["id"] for r0 in d["rows"] if r0["name"] == "改伴选手" and r0["status"] == "pending")
+    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid2], "action": "approve"}, role="admin")
+    r = req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": [lid2]}, role="admin").json()
+    row = db_module.rowdict(db_module.get_db().execute(
+        "SELECT number, partner FROM competitors WHERE competition_id=? AND name='改伴选手'", (cid,)).fetchone())
+    assert row["number"] == num["number"], "背号不变"
+    assert row["partner"] == "新伴", "舞伴应更新"
+    msgs = "；".join(x["reason"] for x in r["skipped"])
+    assert "舞伴已更新" in msgs, msgs
