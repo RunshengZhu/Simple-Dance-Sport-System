@@ -78,15 +78,15 @@ def test_individual_gender_required_and_dedup(env):
             json={"mode": "individual", "contact_name": "李星辰", "contact_phone": "13800000101",
                   "members": [{"name": "李星辰", "gender": "男", "partner": "武文婕", "projects": ["1"], "phone": "13879095366"}]})
     assert r.status_code == 200
-    # 重提交同姓名+同联系方式 → 项目并集合并（1+2）；同项目舞伴新值覆盖
+    # 重提交同姓名+同联系方式 → 覆盖（R171u）：旧行删除、逐项目一行重插，提交码沿用
     r = req("POST", "/api/public/events/%d/register" % cid,
             json={"mode": "individual", "contact_name": "李星辰", "contact_phone": "13800000101",
                   "members": [{"name": "李星辰", "gender": "男", "partner": "武文婕", "projects": ["1", "2"], "phone": "13879095366"}]})
     assert r.status_code == 200
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     rows = [x for x in d["rows"] if x["name"] == "李星辰"]
-    assert len(rows) == 1 and sorted(rows[0]["projects"].split(",")) == ["1", "2"]
-    assert rows[0]["gender"] == "男"
+    assert sorted(x["projects"] for x in rows) == ["1", "2"], rows
+    assert rows[0]["gender"] == "男" and rows[0]["submit_code"] == rows[1]["submit_code"]
 
 
 def test_resubmit_returns_persisted_code_r148(env):

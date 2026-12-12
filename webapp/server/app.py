@@ -5366,65 +5366,54 @@ async def api_register_submit(competition_id: int, request: Request = None):
                 "SELECT id, projects, partners, submit_code, unit_self FROM registrations WHERE competition_id=? AND name=? "
                 "AND unit=? AND status!='rejected' ORDER BY id LIMIT 1",
                 (competition_id, name, unit)).fetchone())
-        # R171m 按项目舞伴：{"项目编号": "搭档"}，仅收本赛事合法项目；合并时旧值保留、新值覆盖
+        # R171m 按项目舞伴：{"项目编号": "搭档"}，仅收本赛事合法项目
         partners = {}
         for k, v in (m.get("partners") or {}).items():
             code_k = str(k).strip()
             val = str(v).strip()
             if code_k in proj_codes and val:
                 partners[code_k] = val
-        if existing:
-            # R171m 合并语义：项目取并集（分次报名累积、不丢已报项目）；同项目舞伴新值覆盖旧值；
-            # 姓名/性别等资料以最新提交为准；沿用原提交码。重复提交不会产生重复条目。
-            merged_ids.append(existing["id"])
-            if existing["submit_code"] and existing["submit_code"] not in merged_codes:
-                merged_codes.append(existing["submit_code"])
-            try:
-                raw_old = json.loads(existing["partners"] or "{}")
-                if isinstance(raw_old, dict):
-                    for k, v in raw_old.items():
-                        partners.setdefault(str(k).strip(), str(v).strip())   # 旧项目舞伴垫底，新提交覆盖同项目
-            except (ValueError, TypeError):
-                pass
-            merged = list(dict.fromkeys(
-                [p for p in (existing["projects"] or "").split(",") if p] + projs))
-            conn.execute("UPDATE registrations SET gender=?, role=?, partner=?, partner_unit=?, partner_role=?, "
-                         "partners=?, projects=?, note=?, unit_self=? WHERE id=?",
-                         (gender, str(m.get("role") or "").strip()[:20],
-                          str(m.get("partner") or "").strip(), str(m.get("partner_unit") or "").strip(),
-                          str(m.get("partner_role") or "").strip()[:20],
-                          json.dumps(partners, ensure_ascii=False),
-                          ",".join(merged), note, str(m.get("unit") or "").strip()[:60] or existing["unit_self"],
-                          existing["id"]))
+        if mode == "individual":
+            # R171u 覆盖语义（选手驱动）：该选手（姓名+电话）的 pending/rejected 旧行整体删除，
+            # 按新提交逐项目一行重插（舞伴按项目带出）；approved/imported 旧行保留（审核历史不破坏）。
+            # 沿用最早提交码——旧提交码进度查询不断链。
+            old_rows = db.rows(conn.execute(
+                "SELECT id, submit_code, status FROM registrations WHERE competition_id=? AND name=? "
+                "AND COALESCE(contact_phone,'')=? AND mode='individual'", (competition_id, name, phone)))
+            for r0 in old_rows:
+                if r0["submit_code"] and r0["submit_code"] not in merged_codes:
+                    merged_codes.append(r0["submit_code"])
+                if r0["status"] in ("pending", "rejected"):
+                    conn.execute("DELETE FROM registrations WHERE id=?", (r0["id"],))
+            if merged_codes:
+                submit_code = merged_codes[0]
+                problems.append("已覆盖更新此前报名（提交码 %s）" % submit_code)
+        for proj in projs:
+            conn.execute(
+                "INSERT INTO registrations(competition_id, mode, batch_id, unit, contact_name, contact_phone, "
+                "name, gender, unit_self, role, partner, partner_unit, partner_role, partners, projects, note, submit_code, team_members) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (competition_id, mode, batch_id,
+                 unit or str(m.get("unit") or "").strip(),
+                 name if mode == "individual" else contact_name,
+                 phone if mode == "individual" else contact_phone,
+                 name, gender, str(m.get("unit") or "").strip(),
+                 str(m.get("role") or "").strip()[:20],
+                 partners.get(proj, str(m.get("partner") or "").strip()),
+                 str(m.get("partner_unit") or "").strip(),
+                 str(m.get("partner_role") or "").strip()[:20],
+                 "", proj, note, submit_code,
+                 json.dumps([str(x).strip() for x in (m.get("team_members") or []) if str(x).strip()], ensure_ascii=False)))
             ins += 1
-            continue
-        conn.execute(
-            "INSERT INTO registrations(competition_id, mode, batch_id, unit, contact_name, contact_phone, "
-            "name, gender, unit_self, role, partner, partner_unit, partner_role, partners, projects, note, submit_code, team_members) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (competition_id, mode, batch_id,
-             unit or str(m.get("unit") or "").strip(),
-             name if mode == "individual" else contact_name,
-             phone if mode == "individual" else contact_phone,
-             name, gender, str(m.get("unit") or "").strip(),
-             str(m.get("role") or "").strip()[:20],
-             str(m.get("partner") or "").strip(),
-             str(m.get("partner_unit") or "").strip(),
-             str(m.get("partner_role") or "").strip()[:20],
-             json.dumps(partners, ensure_ascii=False),
-             ",".join(projs), note, submit_code,
-             json.dumps([str(x).strip() for x in (m.get("team_members") or []) if str(x).strip()], ensure_ascii=False)))
-        ins += 1
-        new_ins += 1
+        if mode != "individual":
+            new_ins += 1
     if ins == 0:
         conn.rollback()
         raise HTTPException(status_code=400, detail="；".join(problems[:3]) or "无有效报名条目")
     conn.commit()
     # R148：无新入库（全部合并进已有报名）时返回旧码——新码未落库，返回即幽灵码；
     # 混合场景（新入库+合并）以新批码为准，并在 problems 里告知合并条目的归属码。
-    final_code = submit_code if new_ins else (merged_codes[0] if merged_codes else submit_code)
-    if new_ins and merged_codes:
-        problems.append("已有报名已合并（提交码 %s）" % "、".join(merged_codes))
+    final_code = merged_codes[0] if merged_codes else submit_code
     _audit("报名提交", "register_submit", "comp:{0}".format(competition_id),
            "{0} 模式 {1} 条（提交码 {2}）".format(mode, ins, final_code), _client_ip(request))
     # R152 跨提交码查重警告：同一选手/同一搭档组合已在他处报名（其他手机号/其他单位/

@@ -134,19 +134,19 @@ def test_unit_conflict_keeps_first_unit(env):
 
 def test_same_person_multi_project_one_number(env):
     cid = env["cid"]
-    # 同手机号两项目 → 提交合并一条两项目 → 编入同人一号两行
+    # 覆盖语义：同手机号第二次提交（不同项目不同舞伴）→ 仅保留最新条目
     _submit(cid, {"mode": "individual", "contact_name": "郑凯", "contact_phone": "13855555555",
                   "members": [{"name": "郑凯", "gender": "男", "partner": "王悦", "projects": ["1"], "phone": "13813647293"}]})
     _submit(cid, {"mode": "individual", "contact_name": "郑凯", "contact_phone": "13855555555",
                   "members": [{"name": "郑凯", "gender": "男", "partner": "李梅", "projects": ["2"], "phone": "13813647293"}]})
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     zk = [r0 for r0 in d["rows"] if r0["name"] == "郑凯"]
-    assert len(zk) == 1 and set(zk[0]["projects"].split(",")) == {"1", "2"}, zk
+    assert len(zk) == 1 and zk[0]["projects"] == "2", zk
     req("POST", "/api/events/%d/registrations/review" % cid,
         json={"ids": [zk[0]["id"]], "action": "approve"}, role="admin")
     r = req("POST", "/api/events/%d/registrations/convert" % cid,
             json={"ids": [zk[0]["id"]]}, role="admin").json()
-    assert r["persons"] == 1 and r["rows"] == 2 and len(r["numbers"]) == 1, r  # 一人一号两行
+    assert r["persons"] == 1 and r["rows"] == 1, r
 
 
 def test_imported_conflict_and_idempotent_convert(env):
