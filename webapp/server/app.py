@@ -5564,8 +5564,9 @@ async def api_register_submit(competition_id: int, request: Request = None):
     # R148：无新入库（全部合并进已有报名）时返回旧码——新码未落库，返回即幽灵码；
     # 混合场景（新入库+合并）以新批码为准，并在 problems 里告知合并条目的归属码。
     final_code = merged_codes[0] if merged_codes else submit_code
+    # R173c 审计计数含保留/就地更新行——全未变更的覆盖提交也如实记录条目数（而非 0）
     _audit("报名提交", "register_submit", "comp:{0}".format(competition_id),
-           "{0} 模式 {1} 条（提交码 {2}）".format(mode, ins, final_code), _client_ip(request))
+           "{0} 模式 {1} 条（提交码 {2}）".format(mode, ins + kept_total, final_code), _client_ip(request))
     # R152 跨提交码查重警告：同一选手/同一搭档组合已在他处报名（其他手机号/其他单位/
     # 互报）——不阻断提交（是否重复由管理员裁决），但让提交者当场知情。
     warnings = []
