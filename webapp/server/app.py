@@ -5380,6 +5380,8 @@ async def api_register_submit(competition_id: int, request: Request = None):
     ins, new_ins, problems, seen = 0, 0, [], set()
     merged_codes = []   # R148：合并进已有报名时，沿用旧提交码——否则响应码查无记录（幽灵码）
     merged_ids = []     # R152：被合并的已有条目 id（查重警告也覆盖它们）
+    kept_any = False    # R173c：本次覆盖是否命中了旧条目（原行保留/就地更新）
+    kept_total = 0      # R173c：保留（未变更）+ 就地更新（待重审）的行数——响应计数含它们
     ind_f = st["ind_fields"]   # R172 选手字段配置（仅约束 individual 模式）
     for m in members:
         name = str(m.get("name") or "").strip()
@@ -5438,43 +5440,105 @@ async def api_register_submit(competition_id: int, request: Request = None):
             if code_k in proj_codes and val:
                 partners[code_k] = val
         if mode == "individual":
-            # R171u/v 覆盖语义（选手驱动，最新提交为准）：
-            # - pending/rejected 旧行整体删除；
-            # - approved/imported 旧行中不再属于本次申报的项目 → 自动驳回（放弃的项目不再进入
-            #   编入名单；审核历史以 rejected+note 保留）；
-            # - 舞伴互报联动：旧搭档的 pending 互报条目自动驳回（舞伴关系已被主报方变更）；
+            # R173c 变更感知覆盖（选手驱动，一项目一行=最新状态）：
+            # - pending/rejected 旧行删除；搭档关系被切断（项目放弃或舞伴换人）时，
+            #   旧搭档的 pending 互报条目联动驳回（R171w）；
+            # - approved/imported 旧行：项目被放弃 → 自动驳回（留痕）；项目仍在申报且
+            #   条目内容未变 → 原样保留（保持已通过/已编入状态——不重复审核、不插重复行）；
+            #   内容有变 → 原行就地更新为新内容并回到待审核（同选手同项目永远只有一行）；
+            # - 新插入仅覆盖：本次新增的项目（旧行不存在的）；
             # - 沿用最早提交码——旧提交码进度查询不断链。
+            new_entries = {}
+            for p0 in projs:
+                tm0 = [str(x).strip() for x in (m.get("team_members") or []) if str(x).strip()]
+                new_entries[p0] = {
+                    "partner": partners.get(p0, str(m.get("partner") or "")).strip(),
+                    "role": str(m.get("role") or "").strip()[:20],
+                    "partner_unit": str(m.get("partner_unit") or "").strip(),
+                    "partner_role": str(m.get("partner_role") or "").strip()[:20],
+                    "team_members": json.dumps(tm0, ensure_ascii=False),
+                    "gender": gender,
+                    "unit_self": str(m.get("unit") or "").strip(),
+                }
+
+            def _sever_partner_links(old_partner, p0, ref_id):
+                # R171w 舞伴互报联动：搭档关系被切断（放弃项目/换舞伴）→ 旧搭档的
+                # pending 互报条目自动驳回；管理员可在冲突面板复核，不自动改写对方资料。
+                if not old_partner:
+                    return
+                conn.execute(
+                    "UPDATE registrations SET status='rejected', "
+                    "review_note=COALESCE(review_note,'')||? , reviewed_at=datetime('now','localtime') "
+                    "WHERE competition_id=? AND name=? AND status='pending' "
+                    "AND COALESCE(partner,'')=? AND id!=?",
+                    ("｜自动驳回：搭档关系已被对方覆盖变更",
+                     competition_id, old_partner, name, ref_id))
+
             old_rows = db.rows(conn.execute(
-                "SELECT id, submit_code, status, name, partner, projects FROM registrations WHERE competition_id=? AND name=? "
+                "SELECT * FROM registrations WHERE competition_id=? AND name=? "
                 "AND COALESCE(contact_phone,'')=? AND mode='individual'", (competition_id, name, phone)))
-            mutual_ids = []
+            surviving = set()   # 已有 approved/imported 旧行承接的项目（保留或就地更新）
+            n_kept = n_changed = 0
             for r0 in old_rows:
                 if r0["submit_code"] and r0["submit_code"] not in merged_codes:
                     merged_codes.append(r0["submit_code"])
                 old_projs = [p for p in (r0["projects"] or "").split(",") if p]
+                old_partner = (r0["partner"] or "").strip()
                 if r0["status"] in ("pending", "rejected"):
-                    # R171w 舞伴互报联动：旧搭档的 pending 互报条目自动驳回（舞伴关系已被主报方变更），
-                    # 管理员可在冲突面板复核；不自动改写对方资料。
-                    conn.execute(
-                        "UPDATE registrations SET status='rejected', "
-                        "review_note=COALESCE(review_note,'')||? , reviewed_at=datetime('now','localtime') "
-                        "WHERE competition_id=? AND name=? AND status='pending' "
-                        "AND COALESCE(partner,'')=? AND id!=?",
-                        ("｜自动驳回：搭档关系已被对方覆盖变更",
-                         competition_id, r0["partner"], r0["name"], r0["id"]))
+                    for p0 in old_projs:
+                        new_pn = new_entries.get(p0, {}).get("partner", "")
+                        if old_partner and (p0 not in new_entries or new_pn != old_partner):
+                            _sever_partner_links(old_partner, p0, r0["id"])
                     conn.execute("DELETE FROM registrations WHERE id=?", (r0["id"],))
                 elif r0["status"] in ("approved", "imported"):
-                    dropped = [p for p in old_projs if p not in projs]
+                    dropped = [p for p in old_projs if p not in new_entries]
                     if dropped:
+                        for p0 in dropped:
+                            _sever_partner_links(old_partner, p0, r0["id"])
                         conn.execute(
                             "UPDATE registrations SET status='rejected', "
                             "review_note=COALESCE(review_note,'')||? , reviewed_at=datetime('now','localtime') "
                             "WHERE id=?",
                             ("｜覆盖提交放弃该项目：%s（自动驳回）" % "、".join(dropped), r0["id"]))
+                        continue
+                    changed = any(
+                        (r0["partner"] or "").strip() != new_entries[p0]["partner"]
+                        or (r0["role"] or "").strip() != new_entries[p0]["role"]
+                        or (r0["partner_unit"] or "").strip() != new_entries[p0]["partner_unit"]
+                        or (r0["partner_role"] or "").strip() != new_entries[p0]["partner_role"]
+                        or (r0["team_members"] or "[]") != new_entries[p0]["team_members"]
+                        or (r0["gender"] or "").strip() != new_entries[p0]["gender"]
+                        or (r0["unit_self"] or "").strip() != new_entries[p0]["unit_self"]
+                        for p0 in old_projs)
+                    # 就地更新与原样保留的项目都记入 surviving（=已有旧行承接、不再新插），
+                    # 否则插入循环会对变更项目再插一行，破坏「同项目只一行=最新状态」。
+                    surviving.update(old_projs)
+                    if changed:
+                        e0 = new_entries[old_projs[0]]
+                        conn.execute(
+                            "UPDATE registrations SET partner=?, role=?, partner_unit=?, partner_role=?, "
+                            "team_members=?, gender=?, unit_self=?, status='pending', "
+                            "review_note=COALESCE(review_note,'')||?, reviewed_at=datetime('now','localtime') "
+                            "WHERE id=?",
+                            (e0["partner"], e0["role"], e0["partner_unit"], e0["partner_role"],
+                             e0["team_members"], e0["gender"], e0["unit_self"],
+                             "｜覆盖更新：条目变更，重新审核", r0["id"]))
+                        n_changed += 1
+                    else:
+                        n_kept += 1
             if merged_codes:
                 submit_code = merged_codes[0]
-                problems.append("已覆盖更新此前报名——本次提交将替换之前的项目与舞伴")
+                n_new = len([p0 for p0 in projs if p0 not in surviving])
+                if not n_changed and not n_new:
+                    problems.append("已覆盖更新此前报名——所有项目均未变更，保持原审核状态")
+                else:
+                    problems.append("已覆盖更新此前报名——变更 %d 项（重新审核）、新增 %d 项；未变更 %d 项保持原审核状态"
+                                    % (n_changed, n_new, n_kept))
+                kept_any = True
+                kept_total += n_kept + n_changed
         for proj in projs:
+            if mode == "individual" and proj in surviving:
+                continue   # R173c 未变更且已通过/已编入：原行保留，不插重复行
             conn.execute(
                 "INSERT INTO registrations(competition_id, mode, batch_id, unit, contact_name, contact_phone, "
                 "name, gender, unit_self, role, partner, partner_unit, partner_role, partners, projects, note, submit_code, team_members) "
@@ -5493,7 +5557,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
             ins += 1
         if mode != "individual":
             new_ins += 1
-    if ins == 0:
+    if ins == 0 and not (mode == "individual" and kept_any):
         conn.rollback()
         raise HTTPException(status_code=400, detail="；".join(problems[:3]) or "无有效报名条目")
     conn.commit()
@@ -5505,6 +5569,19 @@ async def api_register_submit(competition_id: int, request: Request = None):
     # R152 跨提交码查重警告：同一选手/同一搭档组合已在他处报名（其他手机号/其他单位/
     # 互报）——不阻断提交（是否重复由管理员裁决），但让提交者当场知情。
     warnings = []
+    # R173c 提交侧名单同步：覆盖放弃的项目即时从名单移除（不再等编入触发；
+    # 全部条目未变更、无新编入时这是唯一同步时机）。已编排场次的不动，转警告。
+    if mode == "individual" and kept_any:
+        try:
+            synced = []
+            for m0 in sorted({str(mm.get("name") or "").strip() for mm in members if str(mm.get("name") or "").strip()}):
+                synced.extend(_sync_roster_drops(conn, competition_id, m0))
+            if synced:
+                conn.commit()
+            for s0 in synced:
+                warnings.append(s0["reason"])
+        except Exception:
+            conn.rollback()
     # R154 双人项目搭档提醒：勾选了双人项目但未填舞伴 → 当场提示
     pform_by_code = {p["code"]: p.get("pform") for p in _reg_proj_list(conn, competition_id)}
     for m in members:
@@ -5542,7 +5619,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
                        "imported_conflict": "该选手同项目已在正式名单中"}.get(typ, typ)
                 if msg not in warnings:
                     warnings.append(msg)
-    return {"ok": True, "count": ins, "submit_code": final_code,
+    return {"ok": True, "count": ins + kept_total, "submit_code": final_code,
             "merged": len(merged_codes), "problems": problems, "warnings": warnings}
 
 
@@ -6139,6 +6216,63 @@ async def api_registrations_review(competition_id: int, request: Request = None)
     return {"ok": True, "updated": len(ids)}
 
 
+def _desired_projects(conn, competition_id, real_name):
+    """R173c 选手「当前有效报项」集合（名单同步与编入硬校验共用）。
+
+    按最新一条非驳回行的联系手机号锁定账号：同账号（同手机号）的全部非驳回行
+    取并集——R173c 变更感知覆盖下，未变更的 approved/imported 行跨批次保留，
+    若只取最新批次会把保留项漏掉（名单同步误删在册项目）。跨手机号的旧账号
+    行不算（同名跨手机号=不同账号，由查重警告交管理员裁决）。"""
+    latest_row = conn.execute(
+        "SELECT contact_phone FROM registrations WHERE competition_id=? AND name=? "
+        "AND status!='rejected' ORDER BY id DESC LIMIT 1",
+        (competition_id, real_name)).fetchone()
+    desired = set()
+    if latest_row is None:
+        return desired
+    ph = (latest_row["contact_phone"] or "").strip()
+    if ph:
+        rr_rows = db.rows(conn.execute(
+            "SELECT projects FROM registrations WHERE competition_id=? AND name=? "
+            "AND status!='rejected' AND COALESCE(contact_phone,'')=?",
+            (competition_id, real_name, ph)))
+    else:
+        rr_rows = db.rows(conn.execute(
+            "SELECT projects FROM registrations WHERE competition_id=? AND name=? "
+            "AND status!='rejected'", (competition_id, real_name)))
+    for rr in rr_rows:
+        desired.update(p0 for p0 in (rr["projects"] or "").split(",") if p0)
+    return desired
+
+
+def _sync_roster_drops(conn, competition_id, real_name):
+    """R173c 名单同步（编入与提交侧共用）：该选手当前有效报项中不再存在的
+    在册项目 → 从名单移除；已编排场次的报告人工退赛。返回 skipped 列表。"""
+    existing_comps = db.rows(conn.execute(
+        "SELECT name, project_code, number, partner FROM competitors WHERE competition_id=?", (competition_id,)))
+    desired = _desired_projects(conn, competition_id, real_name)
+    skipped = []
+    for c_row in [c for c in existing_comps if _reg_norm(c["name"]) == _reg_norm(real_name)]:
+        if c_row["project_code"] in desired:
+            continue
+        refs = conn.execute(
+            "SELECT COUNT(*) c FROM event_competitors ec JOIN events e ON e.id=ec.event_id "
+            "WHERE ec.competitor_number=? AND e.competition_id=?",
+            (c_row["number"], competition_id)).fetchone()["c"]
+        if refs:
+            skipped.append({"id": None, "name": c_row["name"], "code": "",
+                            "reason": "项目 %s 已编排场次，无法自动移除——请通过退赛处理"
+                                      % (c_row["project_code"],)})
+            continue
+        conn.execute(
+            "DELETE FROM competitors WHERE competition_id=? AND name=? AND project_code=?",
+            (competition_id, c_row["name"], c_row["project_code"]))
+        skipped.append({"id": None, "name": c_row["name"], "code": "",
+                        "reason": "覆盖提交放弃该项目 %s——已从名单移除（背号 %s）"
+                                  % (c_row["project_code"], c_row["number"])})
+    return skipped
+
+
 def _convert_registrations_core(conn, competition_id, rows, start_number=None):
     """R152 同人一号编入核心（R170 提取共享：端点 + AI 工具）。
 
@@ -6218,20 +6352,6 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
     # R173 选手「最新有效提交批次」的项目集合（desired）：与 R171x 名单同步同源——
     # 覆盖=完全替换，历史 imported 行只是审核留痕。批次用最大 id 行的 batch_id 锁定
     # （batch_id 随机不可比；created_at 秒级分辨率会误并同秒提交）。
-    def _desired_projects(real_name):
-        latest_row = conn.execute(
-            "SELECT batch_id FROM registrations WHERE competition_id=? AND name=? "
-            "AND status!='rejected' ORDER BY id DESC LIMIT 1",
-            (competition_id, real_name)).fetchone()
-        desired = set()
-        if latest_row and latest_row["batch_id"]:
-            for rr in db.rows(conn.execute(
-                    "SELECT projects FROM registrations WHERE competition_id=? AND name=? "
-                    "AND status!='rejected' AND batch_id=?",
-                    (competition_id, real_name, latest_row["batch_id"]))):
-                desired.update(p for p in (rr["projects"] or "").split(",") if p)
-        return desired
-
     # R171w/R173 编入硬校验（终态口径）：编入后该选手在名单的项目数 =
     # (既有名单 ∩ desired) ∪ 本批新项目——只数本批会漏掉跨手机号/跨批次错位编入
     # （旧批次 disjoint 项目在位时编入第二批，终态名单可达限报两倍）；而放弃的
@@ -6241,7 +6361,7 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
     max_p = (_comp_row or {}).get("reg_max_projects") or 0
     if max_p:
         for norm_name, grp in groups.items():
-            desired_chk = _desired_projects(grp[0]["name"])
+            desired_chk = _desired_projects(conn, competition_id, grp[0]["name"])
             existing_chk = {c["project_code"] for c in existing_comps
                             if _reg_norm(c["name"]) == norm_name}
             batch_chk = {p for r in grp for p in (r["projects"] or "").split(",") if p}
@@ -6290,25 +6410,7 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
         # 避免 created_at 秒级分辨率下同秒提交误并）。幂等空编组也要走同步，
         # 否则「覆盖后仅剩已编入项目」的提交永远不会触发移除。
         def _sync_drops():
-            desired = _desired_projects(grp[0]["name"])
-            for c_row in [c for c in existing_comps if _reg_norm(c["name"]) == norm_name]:
-                if c_row["project_code"] in desired:
-                    continue
-                refs = conn.execute(
-                    "SELECT COUNT(*) c FROM event_competitors ec JOIN events e ON e.id=ec.event_id "
-                    "WHERE ec.competitor_number=? AND e.competition_id=?",
-                    (c_row["number"], competition_id)).fetchone()["c"]
-                if refs:
-                    skipped.append({"id": None, "name": c_row["name"], "code": "",
-                                    "reason": "项目 %s 已编排场次，无法自动移除——请通过退赛处理"
-                                              % (c_row["project_code"],)})
-                    continue
-                conn.execute(
-                    "DELETE FROM competitors WHERE competition_id=? AND name=? AND project_code=?",
-                    (competition_id, c_row["name"], c_row["project_code"]))
-                skipped.append({"id": None, "name": c_row["name"], "code": "",
-                                "reason": "覆盖提交放弃该项目 %s——已从名单移除（背号 %s）"
-                                          % (c_row["project_code"], c_row["number"])})
+            skipped.extend(_sync_roster_drops(conn, competition_id, grp[0]["name"]))
         if not pending:
             for r0 in grp:
                 conn.execute("UPDATE registrations SET status='imported', reviewed_at=datetime('now','localtime') WHERE id=?",

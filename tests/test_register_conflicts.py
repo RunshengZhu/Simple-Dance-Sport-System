@@ -255,17 +255,111 @@ def test_overwrite_drops_roster_project(env):
     r = req("POST", "/api/events/%d/registrations/convert" % cid,
             json={"ids": [r["id"] for r in rows]}, role="admin").json()
     assert r["rows"] == 2, r
-    # 覆盖放弃项目二（只保留项目一）
+    # 覆盖放弃项目二（只保留项目一；项目一内容未变 → 原行保留已编入状态，无需重审）
     _submit(cid, {"mode": "individual", "contact_name": "领队D", "contact_phone": "13800000501",
                   "members": [{"name": "选手丁", "gender": "男", "partner": "舞伴一",
                                "projects": [codes[0]], "phone": "13800000501"}]})
-    d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
-    lid = next(r0["id"] for r0 in d["rows"] if r0["name"] == "选手丁" and r0["status"] == "pending")
-    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid], "action": "approve"}, role="admin")
-    r2 = req("POST", "/api/events/%d/registrations/convert" % cid,
-             json={"ids": [lid]}, role="admin").json()
+    rows = db_module.rows(db_module.get_db().execute(
+        "SELECT id, projects, status, review_note FROM registrations WHERE competition_id=? AND name='选手丁' "
+        "ORDER BY id", (cid,)))
+    assert not [r0 for r0 in rows if r0["status"] == "pending"], \
+        "未变更条目不应打回待审核: %s" % rows
+    dropped = [r0 for r0 in rows if r0["status"] == "rejected" and codes[1] in (r0["projects"] or "")]
+    assert dropped and "放弃" in (dropped[0]["review_note"] or ""), rows
+    kept = [r0 for r0 in rows if r0["status"] == "imported" and codes[0] in (r0["projects"] or "")]
+    assert len(kept) == 1, "未变更条目应保持已编入状态: %s" % rows
+    # 提交侧名单同步即时生效（无需再编入）
     comp = db_module.rows(db_module.get_db().execute(
         "SELECT project_code FROM competitors WHERE competition_id=? AND name='选手丁'", (cid,)))
     assert sorted(c["project_code"] for c in comp) == [codes[0]], \
         "放弃的项目应已从名单移除: %s" % comp
-    assert any("已从名单移除" in x["reason"] for x in r2["skipped"]), r2["skipped"]
+
+
+def test_overwrite_unchanged_keeps_approved(env):
+    """R173c 未变更的已通过条目：覆盖提交不打回待审核、不产生重复行。"""
+    cid = env["cid"]
+    payload = {"mode": "individual", "contact_name": "领队E", "contact_phone": "13800000601",
+               "members": [{"name": "选手戊", "gender": "男", "partner": "舞伴戊",
+                            "projects": ["1"], "phone": "13800000601"}]}
+    _submit(cid, payload)
+    conn = db_module.get_db()
+    lid = conn.execute(
+        "SELECT id FROM registrations WHERE name='选手戊' AND status='pending'").fetchone()[0]
+    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid], "action": "approve"}, role="admin")
+    rj = _submit(cid, payload)   # 原样再提交（helper 内已断言 200）
+    assert any("未变更" in p0 for p0 in rj["problems"]), rj
+    rows = db_module.rows(conn.execute(
+        "SELECT id, status FROM registrations WHERE name='选手戊'"))
+    assert len(rows) == 1 and rows[0]["status"] == "approved", \
+        "应只有一行且保持已通过: %s" % rows
+
+
+def test_overwrite_changed_single_row(env):
+    """R173c 变更的条目：原行就地更新回待审核（单行=最新状态），通过后再编入舞伴更新。"""
+    cid = env["cid"]
+    _submit(cid, {"mode": "individual", "contact_name": "领队F", "contact_phone": "13800000701",
+                  "members": [{"name": "选手己", "gender": "男", "partner": "原伴",
+                               "projects": ["1"], "phone": "13800000701"}]})
+    conn = db_module.get_db()
+    lid = conn.execute(
+        "SELECT id FROM registrations WHERE name='选手己' AND status='pending'").fetchone()[0]
+    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid], "action": "approve"}, role="admin")
+    req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": [lid]}, role="admin")
+    num0 = conn.execute(
+        "SELECT number FROM competitors WHERE competition_id=? AND name='选手己'", (cid,)).fetchone()[0]
+    # 改舞伴重提交：原行更新（单行、pending、新舞伴）
+    rj = _submit(cid, {"mode": "individual", "contact_name": "领队F", "contact_phone": "13800000701",
+                       "members": [{"name": "选手己", "gender": "男", "partner": "新伴",
+                                    "projects": ["1"], "phone": "13800000701"}]})
+    assert any("变更 1 项" in p0 for p0 in rj["problems"]), rj
+    rows = db_module.rows(conn.execute(
+        "SELECT id, partner, status, review_note FROM registrations WHERE name='选手己'"))
+    assert len(rows) == 1, "同选手同项目应只一行: %s" % rows
+    assert rows[0]["partner"] == "新伴" and rows[0]["status"] == "pending", rows
+    assert "条目变更" in (rows[0]["review_note"] or ""), rows
+    # 通过+编入：舞伴更新、背号不变
+    req("POST", "/api/events/%d/registrations/review" % cid,
+        json={"ids": [rows[0]["id"]], "action": "approve"}, role="admin")
+    rr = req("POST", "/api/events/%d/registrations/convert" % cid,
+             json={"ids": [rows[0]["id"]]}, role="admin").json()
+    row = conn.execute(
+        "SELECT number, partner FROM competitors WHERE competition_id=? AND name='选手己'", (cid,)).fetchone()
+    assert row["partner"] == "新伴" and row["number"] == num0, (tuple(row), num0)
+    assert any("舞伴已更新" in x["reason"] for x in rr["skipped"]), rr
+
+
+def test_overwrite_mixed_keep_change_new(env):
+    """R173c 混合覆盖：未变更保持、变更重审、新增入审、放弃驳回——明细无重复行。"""
+    cid = env["cid"]
+    conn = db_module.get_db()
+    for nm, ph in (("伦巴单项R173", "13806776897"), ("牛仔单项R173", "13806776898")):
+        req("POST", "/api/events/%d/projects" % cid,
+            json={"name": nm, "pform": "double", "phone": ph}, role="admin")
+    codes = [r["code"] for r in db_module.rows(conn.execute(
+        "SELECT code FROM projects WHERE competition_id=? AND pform='double' ORDER BY code", (cid,)))]
+    assert len(codes) >= 4, codes
+    codes = codes[:4]
+    _submit(cid, {"mode": "individual", "contact_name": "领队G", "contact_phone": "13800000801",
+                  "members": [{"name": "选手庚", "gender": "男",
+                               "partners": {codes[0]: "伴一", codes[1]: "伴二", codes[2]: "伴三"},
+                               "projects": codes[:3], "phone": "13800000801"}]})
+    ids = [r["id"] for r in db_module.rows(conn.execute(
+        "SELECT id FROM registrations WHERE name='选手庚' AND status='pending'"))]
+    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": ids, "action": "approve"}, role="admin")
+    # 覆盖：codes[0] 不变、codes[1] 换舞伴、放弃 codes[2]、新增 codes[3]
+    _submit(cid, {"mode": "individual", "contact_name": "领队G", "contact_phone": "13800000801",
+                  "members": [{"name": "选手庚", "gender": "男",
+                               "partners": {codes[0]: "伴一", codes[1]: "伴新", codes[3]: "伴四"},
+                               "projects": [codes[0], codes[1], codes[3]], "phone": "13800000801"}]})
+    rows = db_module.rows(conn.execute(
+        "SELECT projects, partner, status FROM registrations WHERE name='选手庚' ORDER BY id"))
+    by_proj = {}
+    for r0 in rows:
+        for p0 in (r0["projects"] or "").split(","):
+            by_proj.setdefault(p0, []).append(r0)
+    assert all(len(v) == 1 for v in by_proj.values()), "同项目不得多行: %s" % rows
+    assert by_proj[codes[0]][0]["status"] == "approved", "未变更保持已通过"
+    assert by_proj[codes[1]][0]["status"] == "pending" and by_proj[codes[1]][0]["partner"] == "伴新", "变更回待审核"
+    assert by_proj[codes[2]][0]["status"] == "rejected", "放弃自动驳回"
+    assert by_proj[codes[3]][0]["status"] == "pending" and by_proj[codes[3]][0]["partner"] == "伴四", "新增待审核"
+    # 放弃的 codes[2] 本例未编入过名单，仅状态断言；已编入场景见 test_overwrite_drops_roster_project
