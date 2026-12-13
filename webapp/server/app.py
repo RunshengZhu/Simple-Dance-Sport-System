@@ -6166,7 +6166,48 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
                     continue
                 seen_pre.add(proj)
                 pending.append((r0, proj, prt0))
+        # R171x 名单同步（覆盖对称闭环）：该选手已编入名单、但其最新一次有效提交中
+        # 不再存在的项目 → 从名单移除（未编排进任何场次的才移除；已进场次则报告
+        # 人工退赛）。desired 取最新有效提交批次（覆盖=完全替换；历史 imported 行
+        # 只是审核留痕，不应把 desired 撑大——批次用最大 id 行的 batch_id 锁定，
+        # 避免 created_at 秒级分辨率下同秒提交误并）。幂等空编组也要走同步，
+        # 否则「覆盖后仅剩已编入项目」的提交永远不会触发移除。
+        def _sync_drops():
+            latest_batch = conn.execute(
+                "SELECT batch_id FROM registrations WHERE competition_id=? AND name=? "
+                "AND status!='rejected' ORDER BY id DESC LIMIT 1",
+                (competition_id, grp[0]["name"])).fetchone()
+            desired = set()
+            if latest_batch and latest_batch["batch_id"]:
+                for rr in db.rows(conn.execute(
+                        "SELECT projects FROM registrations WHERE competition_id=? AND name=? "
+                        "AND status!='rejected' AND batch_id=?",
+                        (competition_id, grp[0]["name"], latest_batch["batch_id"]))):
+                    desired.update(p for p in (rr["projects"] or "").split(",") if p)
+            for c_row in [c for c in existing_comps if _reg_norm(c["name"]) == norm_name]:
+                if c_row["project_code"] in desired:
+                    continue
+                refs = conn.execute(
+                    "SELECT COUNT(*) c FROM event_competitors ec JOIN events e ON e.id=ec.event_id "
+                    "WHERE ec.competitor_number=? AND e.competition_id=?",
+                    (c_row["number"], competition_id)).fetchone()["c"]
+                if refs:
+                    skipped.append({"id": None, "name": c_row["name"], "code": "",
+                                    "reason": "项目 %s 已编排场次，无法自动移除——请通过退赛处理"
+                                              % (c_row["project_code"],)})
+                    continue
+                conn.execute(
+                    "DELETE FROM competitors WHERE competition_id=? AND name=? AND project_code=?",
+                    (competition_id, c_row["name"], c_row["project_code"]))
+                skipped.append({"id": None, "name": c_row["name"], "code": "",
+                                "reason": "覆盖提交放弃该项目 %s——已从名单移除（背号 %s）"
+                                          % (c_row["project_code"], c_row["number"])})
         if not pending:
+            for r0 in grp:
+                conn.execute("UPDATE registrations SET status='imported', reviewed_at=datetime('now','localtime') WHERE id=?",
+                             (r0["id"],))
+            _sync_drops()
+            continue
             for r0 in grp:
                 conn.execute("UPDATE registrations SET status='imported', reviewed_at=datetime('now','localtime') WHERE id=?",
                              (r0["id"],))
@@ -6233,31 +6274,7 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
         for r in grp:
             conn.execute("UPDATE registrations SET status='imported', reviewed_at=datetime('now','localtime') WHERE id=?",
                          (r["id"],))
-        # R171x 名单同步（覆盖对称闭环）：该选手已编入名单、但本次有效条目中不再存在的
-        # 项目 → 从名单移除（未编排进任何场次的才移除；已进场次则报告人工退赛）
-        desired = set()
-        for rr in db.rows(conn.execute(
-                "SELECT projects, status FROM registrations WHERE competition_id=? AND name=? "
-                "AND status!='rejected'", (competition_id, grp[0]["name"]))):
-            desired.update(p for p in (rr["projects"] or "").split(",") if p)
-        for c_row in [c for c in existing_comps if _reg_norm(c["name"]) == norm_name]:
-            if c_row["project_code"] in desired:
-                continue
-            refs = conn.execute(
-                "SELECT COUNT(*) c FROM event_competitors ec JOIN events e ON e.id=ec.event_id "
-                "WHERE ec.competitor_number=? AND e.competition_id=?",
-                (c_row["number"], competition_id)).fetchone()["c"]
-            if refs:
-                skipped.append({"id": None, "name": c_row["name"], "code": "",
-                                "reason": "项目 %s 已编排场次，无法自动移除——请通过退赛处理"
-                                          % (c_row["project_code"],)})
-                continue
-            conn.execute(
-                "DELETE FROM competitors WHERE competition_id=? AND name=? AND project_code=?",
-                (competition_id, c_row["name"], c_row["project_code"]))
-            skipped.append({"id": None, "name": c_row["name"], "code": "",
-                            "reason": "覆盖提交放弃该项目 %s——已从名单移除（背号 %s）"
-                                      % (c_row["project_code"], c_row["number"])})
+        _sync_drops()
         nxt += 1
     conn.commit()
     return {"entries": len(rows), "persons": len(used), "rows": created,
