@@ -5408,6 +5408,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
         if mode == "individual" and not phone:
             problems.append("%s 请填写联系电话" % name); continue
         projs = [str(x).strip() for x in (m.get("projects") or [])]
+        projs = list(dict.fromkeys(x for x in projs if x))   # R173 同次提交重复项目合并（一项目一行）
         bad = [x for x in projs if x not in proj_codes]
         if not projs:
             problems.append("%s 未选择项目" % name); continue
@@ -6151,6 +6152,10 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
     skipped = []
     seen_pair_proj = {}   # (frozenset({选手,搭档}), 项目) -> 首条报名 id
     skip_projects = {}    # 报名 id -> {项目编号}（重复搭档的项目不编）
+    # R173 既有名单快照（预扫描的跨批次互报幂等需要，提前加载）
+    existing_comps = db.rows(conn.execute(
+        "SELECT name, project_code, number, partner FROM competitors WHERE competition_id=?", (competition_id,)))
+    skip_reason = {}   # R173 (rid, proj) -> 原因文本：skip_projects 统一注册，组循环按此跳过
     for r in rows:
         r = dict(r)
         projs = [x for x in (r["projects"] or "").split(",") if x]
@@ -6161,18 +6166,30 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
             pn = (prt.get(proj) or r["partner"] or "").strip()
             if not pn:
                 continue
+            # R173 跨批次互报幂等：对方侧的同对同项目行已在名单（此前单独编入过）
+            # → 本条跳过；同批互报仍由 seen_pair_proj 去重（两条路径互补）。
+            other = next((c for c in existing_comps
+                          if c["project_code"] == proj
+                          and _reg_norm(c["name"]) == _reg_norm(pn)
+                          and _reg_norm(c["partner"] or "") == _reg_norm(r["name"])), None)
+            if other is not None:
+                skip_projects.setdefault(r["id"], set()).add(proj)
+                skip_reason[(r["id"], proj)] = "互报对方已在名单——同对同项目只保留一对背号"
+                continue
             key = (frozenset((_reg_norm(r["name"]), _reg_norm(pn))), proj)
             if key in seen_pair_proj:
                 first = seen_pair_proj[key]
                 if first != r["id"]:
                     skip_projects.setdefault(r["id"], set()).add(proj)
+                    skip_reason[(r["id"], proj)] = "重复报名：同搭档同项目已有更早条目"
                 continue
             seen_pair_proj[key] = r["id"]
         ordered.append(r)
     for rid, ps in skip_projects.items():
         r0 = next((r for r in rows if r["id"] == rid), None)
         skipped.append({"id": rid, "name": r0["name"] if r0 else "?", "code": (r0["submit_code"] if r0 else "") or "",
-                        "reason": "重复报名：同搭档同项目已有更早条目（未重复编入 %s）" % "、".join(sorted(ps))})
+                        "reason": "；".join("%s（未重复编入 %s）" % (skip_reason.get((rid, p0), "重复报名"), p0)
+                                            for p0 in sorted(ps))})
 
     # ② 同人一号分组（按归一姓名），组内按条目序取单位/项目并集
     known = {r["number"] for r in db.rows(conn.execute(
@@ -6184,24 +6201,45 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
         except (TypeError, ValueError):
             pass
     nxt = int(start_number) if start_number and str(start_number).isdigit() and int(start_number) > 0 else maxn + 1
-    existing_comps = db.rows(conn.execute(
-        "SELECT name, project_code, number, partner FROM competitors WHERE competition_id=?", (competition_id,)))
-    have = {(_reg_norm(c["name"]), c["project_code"]) for c in existing_comps}
+    have = {(_reg_norm(c["name"]), c["project_code"]) for c in existing_comps}   # 快照已在预扫描前加载（R173）
 
     groups = {}
     for r in ordered:
         groups.setdefault(_reg_norm(r["name"]), []).append(r)
-    # R171w 编入硬校验：同人聚合后的项目数不得超过限报——防跨手机号/跨批次累积超限
-    # （提交端只做单次校验与警告；这里把最后关口收紧，超限整体 400 拒绝编入）
+    # R173 选手「最新有效提交批次」的项目集合（desired）：与 R171x 名单同步同源——
+    # 覆盖=完全替换，历史 imported 行只是审核留痕。批次用最大 id 行的 batch_id 锁定
+    # （batch_id 随机不可比；created_at 秒级分辨率会误并同秒提交）。
+    def _desired_projects(real_name):
+        latest_row = conn.execute(
+            "SELECT batch_id FROM registrations WHERE competition_id=? AND name=? "
+            "AND status!='rejected' ORDER BY id DESC LIMIT 1",
+            (competition_id, real_name)).fetchone()
+        desired = set()
+        if latest_row and latest_row["batch_id"]:
+            for rr in db.rows(conn.execute(
+                    "SELECT projects FROM registrations WHERE competition_id=? AND name=? "
+                    "AND status!='rejected' AND batch_id=?",
+                    (competition_id, real_name, latest_row["batch_id"]))):
+                desired.update(p for p in (rr["projects"] or "").split(",") if p)
+        return desired
+
+    # R171w/R173 编入硬校验（终态口径）：编入后该选手在名单的项目数 =
+    # (既有名单 ∩ desired) ∪ 本批新项目——只数本批会漏掉跨手机号/跨批次错位编入
+    # （旧批次 disjoint 项目在位时编入第二批，终态名单可达限报两倍）；而放弃的
+    # 旧项目将被名单同步移除，不应计入。超限整体 400 拒绝编入。
     _comp_row = db.rowdict(conn.execute(
         "SELECT reg_max_projects FROM competitions WHERE id=?", (competition_id,)).fetchone())
     max_p = (_comp_row or {}).get("reg_max_projects") or 0
     if max_p:
         for norm_name, grp in groups.items():
-            cnt = len({p for r in grp for p in (r["projects"] or "").split(",") if p})
+            desired_chk = _desired_projects(grp[0]["name"])
+            existing_chk = {c["project_code"] for c in existing_comps
+                            if _reg_norm(c["name"]) == norm_name}
+            batch_chk = {p for r in grp for p in (r["projects"] or "").split(",") if p}
+            cnt = len((existing_chk & desired_chk) | batch_chk)
             if cnt > max_p:
                 raise ValueError(
-                    "选手 %s 编入项目 %d 项，超过限报 %d 项——请先驳回/清理其多余报名条目"
+                    "选手 %s 编入后名单将有 %d 项，超过限报 %d 项——请先驳回/清理其多余报名条目"
                     % (grp[0]["name"], cnt, max_p))
     created, used = 0, []
     unit_conflicts = []
@@ -6243,17 +6281,7 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
         # 避免 created_at 秒级分辨率下同秒提交误并）。幂等空编组也要走同步，
         # 否则「覆盖后仅剩已编入项目」的提交永远不会触发移除。
         def _sync_drops():
-            latest_batch = conn.execute(
-                "SELECT batch_id FROM registrations WHERE competition_id=? AND name=? "
-                "AND status!='rejected' ORDER BY id DESC LIMIT 1",
-                (competition_id, grp[0]["name"])).fetchone()
-            desired = set()
-            if latest_batch and latest_batch["batch_id"]:
-                for rr in db.rows(conn.execute(
-                        "SELECT projects FROM registrations WHERE competition_id=? AND name=? "
-                        "AND status!='rejected' AND batch_id=?",
-                        (competition_id, grp[0]["name"], latest_batch["batch_id"]))):
-                    desired.update(p for p in (rr["projects"] or "").split(",") if p)
+            desired = _desired_projects(grp[0]["name"])
             for c_row in [c for c in existing_comps if _reg_norm(c["name"]) == norm_name]:
                 if c_row["project_code"] in desired:
                     continue
