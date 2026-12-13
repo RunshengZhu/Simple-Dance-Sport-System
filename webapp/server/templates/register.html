@@ -268,8 +268,47 @@ function addMember() {
     '<label class="muted">队员名单 * <span class="muted">（每行一位舞者姓名，按上场顺序填写；用于成绩公示与荣誉证书）</span></label>' +
     '<textarea class="m-team" rows="4" placeholder="队员一\n队员二\n队员三…"></textarea>' +
     '</div>' +
+    '<div class="exist-banner muted" style="display:none"></div>' +
     '<div class="pform-hint muted" style="display:none"></div><label class="muted">报名项目 *</label>';
   var pstore = {};
+  /* R171t 两态交互：姓名+手机查询现有报名——有则载入（管理态），无则全新新增 */
+  if (MODE === 'individual') {
+    var loadedKey = '';
+    var loadExisting = function () {
+      var nm = d.querySelector('.m-name').value.trim();
+      var ph = d.querySelector('.m-phone').value.trim();
+      if (!nm || !ph) return;
+      var key = nm + '|' + ph;
+      if (loadedKey === key) return;
+      loadedKey = key;
+      api('GET', '/api/public/events/' + CID + '/my-registrations?name=' + encodeURIComponent(nm) +
+          '&phone=' + encodeURIComponent(ph)).then(function (d0) {
+        var banner = d.querySelector('.exist-banner');
+        if (!d0.found) {
+          if (banner) { banner.textContent = '未找到现有报名——提交后将创建新报名。'; banner.style.display = ''; }
+          return;
+        }
+        /* 载入：按项目勾选 + 舞伴预填（值先进 store，再点击选中使 paint 带出） */
+        d0.entries.forEach(function (e0) {
+          if (d._partners) d._partners[e0.project] = e0.partner;
+        });
+        d0.entries.forEach(function (e0) {
+          var it = d.querySelector('.proj-item[data-code="' + e0.project + '"]');
+          if (it && !it.classList.contains('on')) it.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+        });
+        var gsel = d.querySelector('.m-gender');
+        if (gsel && !gsel.value && d0.gender) gsel.value = d0.gender;
+        var uin = d.querySelector('.m-unit');
+        if (uin && !uin.value && d0.unit) uin.value = d0.unit;
+        if (banner) { banner.textContent = '已载入现有报名 ' + d0.entries.length +
+          ' 项——可直接增删项目或修改舞伴后重新提交；取消勾选的项目将自动放弃。'; banner.style.display = ''; }
+        var btn = document.getElementById('reg-submit');
+        if (btn) btn.textContent = '更新我的报名';
+      });
+    }
+    d.querySelector('.m-name').addEventListener('blur', loadExisting);
+    d.querySelector('.m-phone').addEventListener('blur', loadExisting);
+  }
   var picker = projPicker(d._picked = [], function (picked) {
     var pforms = {};
     PROJECTS.forEach(function (p) { pforms[p.code] = p.pform; });

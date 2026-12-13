@@ -5374,9 +5374,12 @@ async def api_register_submit(competition_id: int, request: Request = None):
             if code_k in proj_codes and val:
                 partners[code_k] = val
         if mode == "individual":
-            # R171u 覆盖语义（选手驱动）：该选手（姓名+电话）的 pending/rejected 旧行整体删除，
-            # 按新提交逐项目一行重插（舞伴按项目带出）；approved/imported 旧行保留（审核历史不破坏）。
-            # 沿用最早提交码——旧提交码进度查询不断链。
+            # R171u/v 覆盖语义（选手驱动，最新提交为准）：
+            # - pending/rejected 旧行整体删除；
+            # - approved/imported 旧行中不再属于本次申报的项目 → 自动驳回（放弃的项目不再进入
+            #   编入名单；审核历史以 rejected+note 保留）；
+            # - 舞伴互报联动：旧搭档的 pending 互报条目自动驳回（舞伴关系已被主报方变更）；
+            # - 沿用最早提交码——旧提交码进度查询不断链。
             old_rows = db.rows(conn.execute(
                 "SELECT id, submit_code, status, name, partner, projects FROM registrations WHERE competition_id=? AND name=? "
                 "AND COALESCE(contact_phone,'')=? AND mode='individual'", (competition_id, name, phone)))
@@ -5384,6 +5387,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
             for r0 in old_rows:
                 if r0["submit_code"] and r0["submit_code"] not in merged_codes:
                     merged_codes.append(r0["submit_code"])
+                old_projs = [p for p in (r0["projects"] or "").split(",") if p]
                 if r0["status"] in ("pending", "rejected"):
                     # R171w 舞伴互报联动：旧搭档的 pending 互报条目自动驳回（舞伴关系已被主报方变更），
                     # 管理员可在冲突面板复核；不自动改写对方资料。
@@ -5395,6 +5399,14 @@ async def api_register_submit(competition_id: int, request: Request = None):
                         ("｜自动驳回：搭档关系已被对方覆盖变更",
                          competition_id, r0["partner"], r0["name"], r0["id"]))
                     conn.execute("DELETE FROM registrations WHERE id=?", (r0["id"],))
+                elif r0["status"] in ("approved", "imported"):
+                    dropped = [p for p in old_projs if p not in projs]
+                    if dropped:
+                        conn.execute(
+                            "UPDATE registrations SET status='rejected', "
+                            "review_note=COALESCE(review_note,'')||? , reviewed_at=datetime('now','localtime') "
+                            "WHERE id=?",
+                            ("｜覆盖提交放弃该项目：%s（自动驳回）" % "、".join(dropped), r0["id"]))
             if merged_codes:
                 submit_code = merged_codes[0]
                 problems.append("已覆盖更新此前报名（提交码 %s）" % submit_code)
@@ -5539,6 +5551,40 @@ async def api_projects_delete(competition_id: int, code: str, request: Request =
     conn.commit()
     _audit(_actor_name(s), "project_delete", "comp:{0}".format(competition_id), code, _client_ip(request))
     return {"ok": True}
+
+
+@app.get("/api/public/events/{competition_id}/my-registrations")
+async def api_my_registrations(competition_id: int, request: Request = None, name: str = "", phone: str = ""):
+    """R171t 选手自助管理入口：按姓名+手机号查询本人条目（每报项条目一行，含舞伴/状态）。
+
+    返回 found=False 即无报名（走全新新增）；found=True 时报名页载入现有条目，
+    提交=全量覆盖（该选手姓名+手机号下所有条目以最新提交为准）。"""
+    comp = _public_comp_or_404(competition_id, request)
+    name = str(name or "").strip()
+    phone = str(phone or "").strip()
+    if not name or not phone:
+        raise HTTPException(status_code=400, detail="请提供姓名与手机号")
+    st_map = {"pending": "待审核", "approved": "已通过", "rejected": "未通过", "imported": "已编入名单"}
+    pnames = _project_names(db.get_db(), competition_id)
+    rows = db.rows(db.get_db().execute(
+        "SELECT id, projects, partner, partners, status, review_note, created_at, gender, unit_self FROM registrations "
+        "WHERE competition_id=? AND name=? AND COALESCE(contact_phone,'')=? AND mode='individual' "
+        "AND status!='rejected' ORDER BY id", (competition_id, name, phone)))
+    entries = []
+    for r in rows:
+        try:
+            pmap = json.loads(r["partners"] or "{}")
+        except (ValueError, TypeError):
+            pmap = {}
+        for code in [x for x in (r["projects"] or "").split(",") if x]:
+            entries.append({"registration_id": r["id"], "project": code,
+                            "project_name": pnames.get(code, code),
+                            "partner": (pmap.get(code) or r["partner"] or "").strip(),
+                            "status": r["status"], "status_label": st_map.get(r["status"], r["status"]),
+                            "created_at": r["created_at"]})
+    first = rows[0] if rows else None
+    return {"found": bool(entries), "entries": entries,
+            "gender": (first or {}).get("gender") or "", "unit": (first or {}).get("unit_self") or ""}
 
 
 @app.get("/api/public/events/{competition_id}/register/status")
@@ -6084,10 +6130,9 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
         for norm_name, grp in groups.items():
             cnt = len({p for r in grp for p in (r["projects"] or "").split(",") if p})
             if cnt > max_p:
-                raise HTTPException(
-                    status_code=400,
-                    detail="选手 %s 编入项目 %d 项，超过限报 %d 项——请先驳回/清理其多余报名条目"
-                           % (grp[0]["name"], cnt, max_p))
+                raise ValueError(
+                    "选手 %s 编入项目 %d 项，超过限报 %d 项——请先驳回/清理其多余报名条目"
+                    % (grp[0]["name"], cnt, max_p))
     created, used = 0, []
     unit_conflicts = []
     for norm_name, grp in sorted(groups.items(), key=lambda kv: kv[1][0]["id"]):
@@ -6188,6 +6233,31 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
         for r in grp:
             conn.execute("UPDATE registrations SET status='imported', reviewed_at=datetime('now','localtime') WHERE id=?",
                          (r["id"],))
+        # R171x 名单同步（覆盖对称闭环）：该选手已编入名单、但本次有效条目中不再存在的
+        # 项目 → 从名单移除（未编排进任何场次的才移除；已进场次则报告人工退赛）
+        desired = set()
+        for rr in db.rows(conn.execute(
+                "SELECT projects, status FROM registrations WHERE competition_id=? AND name=? "
+                "AND status!='rejected'", (competition_id, grp[0]["name"]))):
+            desired.update(p for p in (rr["projects"] or "").split(",") if p)
+        for c_row in [c for c in existing_comps if _reg_norm(c["name"]) == norm_name]:
+            if c_row["project_code"] in desired:
+                continue
+            refs = conn.execute(
+                "SELECT COUNT(*) c FROM event_competitors ec JOIN events e ON e.id=ec.event_id "
+                "WHERE ec.competitor_number=? AND e.competition_id=?",
+                (c_row["number"], competition_id)).fetchone()["c"]
+            if refs:
+                skipped.append({"id": None, "name": c_row["name"], "code": "",
+                                "reason": "项目 %s 已编排场次，无法自动移除——请通过退赛处理"
+                                          % (c_row["project_code"],)})
+                continue
+            conn.execute(
+                "DELETE FROM competitors WHERE competition_id=? AND name=? AND project_code=?",
+                (competition_id, c_row["name"], c_row["project_code"]))
+            skipped.append({"id": None, "name": c_row["name"], "code": "",
+                            "reason": "覆盖提交放弃该项目 %s——已从名单移除（背号 %s）"
+                                      % (c_row["project_code"], c_row["number"])})
         nxt += 1
     conn.commit()
     return {"entries": len(rows), "persons": len(used), "rows": created,
@@ -6221,7 +6291,10 @@ async def api_registrations_convert(competition_id: int, request: Request = None
     if not rows:
         raise HTTPException(status_code=400, detail="没有待转化的「已通过」报名")
 
-    result = _convert_registrations_core(conn, competition_id, rows, body.get("start_number"))
+    try:
+        result = _convert_registrations_core(conn, competition_id, rows, body.get("start_number"))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     _audit(_actor_name(s), "reg_convert", "comp:{0}".format(competition_id),
            "转化 {0} 条报名 → {1} 人 {2} 行名单（号 {3}…；跳过 {4}，单位冲突 {5}）".format(
                result["entries"], result["persons"], result["rows"],

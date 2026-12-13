@@ -228,3 +228,44 @@ def test_overwrite_partner_and_mutual_dedup(env):
     comp = db_module.rows(db_module.get_db().execute(
         "SELECT name, partner FROM competitors WHERE competition_id=? AND name IN ('选手甲','选手乙')", (cid,)))
     assert len(comp) == 1 and comp[0]["name"] == "选手甲" and comp[0]["partner"] == "选手丙"
+
+
+def test_overwrite_drops_roster_project(env):
+    """R171x 覆盖对称闭环：编入后放弃的项目 → 覆盖提交 → 编入时从名单移除。"""
+    cid = env["cid"]
+    _submit(cid, {"mode": "individual", "contact_name": "领队D", "contact_phone": "13800000501",
+                  "members": [{"name": "选手丁", "gender": "男", "partner": "舞伴一",
+                               "projects": ["1"], "phone": "13800000501"}]})
+    conn = db_module.get_db()
+    codes = [r["code"] for r in db_module.rows(db_module.get_db().execute(
+        "SELECT code FROM projects WHERE competition_id=? ORDER BY code LIMIT 2", (cid,)))]
+    assert len(codes) == 2, "fixture 应至少有 2 个双人项目"
+    # 一次提交两项、舞伴按项目
+    _submit(cid, {"mode": "individual", "contact_name": "领队D", "contact_phone": "13800000501",
+                  "members": [{"name": "选手丁", "gender": "男",
+                               "partners": {codes[0]: "舞伴一", codes[1]: "舞伴二"},
+                               "projects": codes, "phone": "13800000501"}]})
+    rows = db_module.rows(db_module.get_db().execute(
+        "SELECT id, projects, status FROM registrations WHERE competition_id=? AND name='选手丁' "
+        "ORDER BY id", (cid,)))
+    assert len(rows) == 2 and all(r["status"] == "pending" for r in rows), rows
+    for r0 in rows:
+        req("POST", "/api/events/%d/registrations/review" % cid,
+            json={"ids": [r0["id"]], "action": "approve"}, role="admin")
+    r = req("POST", "/api/events/%d/registrations/convert" % cid,
+            json={"ids": [r["id"] for r in rows]}, role="admin").json()
+    assert r["rows"] == 2, r
+    # 覆盖放弃项目二（只保留项目一）
+    _submit(cid, {"mode": "individual", "contact_name": "领队D", "contact_phone": "13800000501",
+                  "members": [{"name": "选手丁", "gender": "男", "partner": "舞伴一",
+                               "projects": [codes[0]], "phone": "13800000501"}]})
+    d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
+    lid = next(r0["id"] for r0 in d["rows"] if r0["name"] == "选手丁" and r0["status"] == "pending")
+    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid], "action": "approve"}, role="admin")
+    r2 = req("POST", "/api/events/%d/registrations/convert" % cid,
+             json={"ids": [lid]}, role="admin").json()
+    comp = db_module.rows(db_module.get_db().execute(
+        "SELECT project_code FROM competitors WHERE competition_id=? AND name='选手丁'", (cid,)))
+    assert sorted(c["project_code"] for c in comp) == [codes[0]], \
+        "放弃的项目应已从名单移除: %s" % comp
+    assert any("已从名单移除" in x["reason"] for x in r2["skipped"]), r2["skipped"]
