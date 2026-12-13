@@ -5072,13 +5072,31 @@ def _public_payload(comp=None):
 
 
 # ------------------------------------------------------------------ R137 报名系统
+def _reg_ind_fields(comp):
+    """R172 个人报名选手字段配置（筹备时可按赛事调整展示与必填口径）。
+    JSON：{"gender": "required|optional|hidden", "unit": ...}；姓名/电话恒为必填（唯一选手定位键）。
+    空配置 = 兼容默认：性别必填、单位选填。"""
+    out = {"gender": "required", "unit": "optional"}
+    try:
+        raw = json.loads(comp.get("reg_ind_fields") or "{}")
+        if isinstance(raw, dict):
+            for k in ("gender", "unit"):
+                v = str(raw.get(k) or "").strip()
+                if v in ("required", "optional", "hidden"):
+                    out[k] = v
+    except (ValueError, TypeError):
+        pass
+    return out
+
+
 def _reg_settings(comp):
     return {"open": bool(comp.get("reg_open")),
             "modes": [m for m in (comp.get("reg_modes") or "individual").split(",") if m in ("individual", "unit")],
             "note": comp.get("reg_note") or "",
             "unit_code": bool(comp.get("reg_unit_code")),
             "max_projects": int(comp.get("reg_max_projects") or 0),        # R156 每人限报项目数（0=不限）
-            "max_unit_entries": int(comp.get("reg_max_unit_entries") or 0)}  # R156 每单位限报条目数（0=不限）
+            "max_unit_entries": int(comp.get("reg_max_unit_entries") or 0),  # R156 每单位限报条目数（0=不限）
+            "ind_fields": _reg_ind_fields(comp)}                            # R172 选手字段配置
 
 
 _DANCE_CATS = ("拉丁", "摩登", "交谊舞")
@@ -5236,18 +5254,46 @@ async def api_projects_update(competition_id: int, code: str, request: Request =
     return {"ok": True, "dances": dances, "category": category}
 
 
-@app.get("/competitions/{competition_id}/register", response_class=HTMLResponse)
-async def register_page(request: Request, competition_id: int):
-    """R137 公开报名页（免登录）：个人报名 / 单位报名（批量）。"""
+def _register_page_ctx(request: Request, competition_id: int, step: str):
+    """R172 报名页公共上下文（三页共享：第一步身份 / 第二步报项 / 单位批量）。"""
     comp = _public_comp_or_404(competition_id, request)
     st = _reg_settings(comp)
     if not st["open"]:
-        return templates.TemplateResponse(request, "register.html", {
-            "request": request, "comp": comp, "reg": st, "projects": [], "closed": True})
+        return {"request": request, "comp": comp, "reg": st, "projects": [], "closed": True,
+                "step": step}
     conn = db.get_db()
-    return templates.TemplateResponse(request, "register.html", {
-        "request": request, "comp": comp, "reg": st,
-        "projects": _reg_proj_list(conn, competition_id), "closed": False})
+    return {"request": request, "comp": comp, "reg": st,
+            "projects": _reg_proj_list(conn, competition_id), "closed": False,
+            "step": step}
+
+
+@app.get("/competitions/{competition_id}/register", response_class=HTMLResponse)
+async def register_page(request: Request, competition_id: int):
+    """R137 公开报名页（免登录）。R172 两步式：第一步=选手身份（姓名+电话定位键，
+    其余字段按赛事配置展示）；第二步=报项管理。单位批量报名在独立页。"""
+    ctx = _register_page_ctx(request, competition_id, "id")
+    if not ctx["closed"] and ctx["reg"]["modes"] == ["unit"]:
+        return RedirectResponse("/competitions/%d/register/unit" % competition_id, status_code=302)
+    return templates.TemplateResponse(request, "register.html", ctx)
+
+
+@app.get("/competitions/{competition_id}/register/projects", response_class=HTMLResponse)
+async def register_projects_page(request: Request, competition_id: int):
+    """R172 第二步：报项管理（勾选项目 + 按项目舞伴 + 覆盖提交）。
+    身份由第一步写入浏览器缓存，本页缺失时前端回跳第一步。"""
+    ctx = _register_page_ctx(request, competition_id, "proj")
+    if not ctx["closed"] and ctx["reg"]["modes"] == ["unit"]:
+        return RedirectResponse("/competitions/%d/register/unit" % competition_id, status_code=302)
+    return templates.TemplateResponse(request, "register_projects.html", ctx)
+
+
+@app.get("/competitions/{competition_id}/register/unit", response_class=HTMLResponse)
+async def register_unit_page(request: Request, competition_id: int):
+    """R172 单位批量报名页（领队：联系信息 + 多成员 + 批量导入，一页完成）。"""
+    ctx = _register_page_ctx(request, competition_id, "unit")
+    if not ctx["closed"] and "unit" not in ctx["reg"]["modes"]:
+        return RedirectResponse("/competitions/%d/register" % competition_id, status_code=302)
+    return templates.TemplateResponse(request, "register_unit.html", ctx)
 
 
 @app.get("/api/events/{competition_id}/import-template/{kind}")
@@ -5334,14 +5380,31 @@ async def api_register_submit(competition_id: int, request: Request = None):
     ins, new_ins, problems, seen = 0, 0, [], set()
     merged_codes = []   # R148：合并进已有报名时，沿用旧提交码——否则响应码查无记录（幽灵码）
     merged_ids = []     # R152：被合并的已有条目 id（查重警告也覆盖它们）
+    ind_f = st["ind_fields"]   # R172 选手字段配置（仅约束 individual 模式）
     for m in members:
         name = str(m.get("name") or "").strip()
         gender = str(m.get("gender") or "").strip()
         phone = str(m.get("phone") or "").strip()
+        unit_self = str(m.get("unit") or "").strip()
         if not name:
             problems.append("存在未填写姓名的成员"); continue
-        if gender not in ("男", "女"):
-            problems.append("%s 性别必填（男/女）" % name); continue
+        if mode == "individual":
+            # R172 按配置口径：hidden 字段强制留空（含非法值归空存档）；optional 接受空；required 才必填。
+            # 归一化后写回 m——INSERT 处从 m 重取 unit，保证 hidden 不落库。
+            if ind_f["gender"] == "hidden":
+                gender = ""
+            elif ind_f["gender"] == "required" and gender not in ("男", "女"):
+                problems.append("%s 性别必填（男/女）" % name); continue
+            elif gender not in ("男", "女"):
+                gender = ""
+            if ind_f["unit"] == "hidden":
+                unit_self = ""
+            elif ind_f["unit"] == "required" and not unit_self:
+                problems.append("%s 请填写单位" % name); continue
+            m["gender"], m["unit"] = gender, unit_self
+        else:
+            if gender not in ("男", "女"):
+                problems.append("%s 性别必填（男/女）" % name); continue
         if mode == "individual" and not phone:
             problems.append("%s 请填写联系电话" % name); continue
         projs = [str(x).strip() for x in (m.get("projects") or [])]
@@ -6017,19 +6080,26 @@ async def api_registrations_settings(competition_id: int, request: Request = Non
     conn = db.get_db()
     max_projects = body.get("max_projects")
     max_unit_entries = body.get("max_unit_entries")
+    # R172 个人报名选手字段配置：姓名/电话恒必填（定位键），性别/单位可调 required|optional|hidden
+    ind_fields = {"gender": "required", "unit": "optional"}
+    for k in ("gender", "unit"):
+        v = str((body.get("ind_fields") or {}).get(k) or "").strip()
+        if v in ("required", "optional", "hidden"):
+            ind_fields[k] = v
     conn.execute(
         "UPDATE competitions SET reg_open=?, reg_modes=?, reg_note=?, reg_unit_code=?, "
-        "reg_max_projects=?, reg_max_unit_entries=? WHERE id=?",
+        "reg_max_projects=?, reg_max_unit_entries=?, reg_ind_fields=? WHERE id=?",
         (1 if body.get("reg_open") else 0, ",".join(modes) or "individual",
          str(body.get("reg_note") or "")[:500], str(body.get("reg_unit_code") or "").strip(),
          max(0, int(max_projects)) if str(max_projects or "").isdigit() else 0,
          max(0, int(max_unit_entries)) if str(max_unit_entries or "").isdigit() else 0,
-         competition_id))
+         json.dumps(ind_fields, ensure_ascii=False), competition_id))
     conn.commit()
     _audit(_actor_name(s), "reg_settings", "comp:{0}".format(competition_id),
-           "开放={0} 模式={1} 每人限报={2} 单位限报={3}".format(
+           "开放={0} 模式={1} 每人限报={2} 单位限报={3} 字段={4}".format(
                bool(body.get("reg_open")), ",".join(modes),
-               max_projects or 0, max_unit_entries or 0), _client_ip(request))
+               max_projects or 0, max_unit_entries or 0,
+               "性别%s/单位%s" % (ind_fields["gender"], ind_fields["unit"])), _client_ip(request))
     return {"ok": True}
 
 

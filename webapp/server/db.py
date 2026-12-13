@@ -207,6 +207,8 @@ def init_db():
         conn.execute("ALTER TABLE competitions ADD COLUMN reg_max_projects INTEGER DEFAULT 0")  # R156：每人限报项目数（0=不限）
     if "reg_max_unit_entries" not in comp_cols:
         conn.execute("ALTER TABLE competitions ADD COLUMN reg_max_unit_entries INTEGER DEFAULT 0")  # R156：每单位限报条目数（0=不限）
+    if "reg_ind_fields" not in comp_cols:
+        conn.execute("ALTER TABLE competitions ADD COLUMN reg_ind_fields TEXT DEFAULT ''")   # R172：个人报名选手字段配置（JSON：gender/unit → required|optional|hidden；空=默认 性别必填/单位选填）
     ev_cols0 = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
     if "cert_printed_at" not in ev_cols0:
         conn.execute("ALTER TABLE events ADD COLUMN cert_printed_at TEXT DEFAULT ''")   # R139：证书打印时间（空=未打印）

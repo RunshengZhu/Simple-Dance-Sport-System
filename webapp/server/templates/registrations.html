@@ -63,7 +63,12 @@
     <div><label>单位报名口令（留空 = 不校验）</label><input id="s-unit-code" placeholder="如 XM2026"></div>
     <div><label>每人限报项目数（0 = 不限）</label><input id="s-max-projects" inputmode="numeric" placeholder="0"></div>
     <div><label>每单位限报条目数（0 = 不限）</label><input id="s-max-unit" inputmode="numeric" placeholder="0"></div>
+    <div><label>选手性别字段</label>
+      <select id="s-f-gender"><option value="required">必填</option><option value="optional">选填</option><option value="hidden">不收集</option></select></div>
+    <div><label>选手单位字段</label>
+      <select id="s-f-unit"><option value="required">必填</option><option value="optional" selected>选填</option><option value="hidden">不收集</option></select></div>
   </div>
+  <p class="muted" style="margin:6px 0 0">姓名和手机号恒为必填（用于定位选手报名）；性别/单位按赛事需要调整。</p>
   <label>报名须知（公示在报名页顶部）</label>
   <textarea id="s-note" rows="3" placeholder="截止时间、资格要求、审核说明等"></textarea>
   <button class="btn" id="s-save" style="margin-top:8px">保存设置</button>
@@ -146,6 +151,9 @@ async function load() {
   var lim = DATA.settings || {};
   document.getElementById('s-max-projects').value = lim.max_projects || 0;
   document.getElementById('s-max-unit').value = lim.max_unit_entries || 0;
+  var indf = lim.ind_fields || {};
+  document.getElementById('s-f-gender').value = indf.gender || 'required';
+  document.getElementById('s-f-unit').value = indf.unit || 'optional';
   renderStats();
   renderList();
 }
@@ -360,7 +368,11 @@ document.getElementById('s-save').onclick = async function () {
       reg_open: document.getElementById('s-open').checked,
       reg_modes: modes,
       reg_note: document.getElementById('s-note').value,
-      reg_unit_code: document.getElementById('s-unit-code').value
+      reg_unit_code: document.getElementById('s-unit-code').value,
+      ind_fields: {
+        gender: document.getElementById('s-f-gender').value,
+        unit: document.getElementById('s-f-unit').value
+      }
     });
     toast('已保存', 'ok'); load();
   } catch (e) { toast(e.message, 'err'); }

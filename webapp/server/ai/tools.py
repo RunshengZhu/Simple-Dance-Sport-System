@@ -412,15 +412,20 @@ def tool_schedule_generate(conn, comp_id, actor, project="", replace=False):
 
 
 def tool_settings_get(conn, comp_id, actor):
-    c = db.rowdict(conn.execute("SELECT reg_open, reg_modes, reg_note, reg_max_projects, reg_max_unit_entries "
+    c = db.rowdict(conn.execute("SELECT reg_open, reg_modes, reg_note, reg_max_projects, reg_max_unit_entries, reg_ind_fields "
                                 "FROM competitions WHERE id=?", (comp_id,)).fetchone())
     if not c:
         raise ToolError("NO_DATA", "赛事不存在")
-    return dict(c)
+    out = dict(c)
+    try:
+        out["reg_ind_fields"] = json.loads(out.get("reg_ind_fields") or "{}")
+    except (ValueError, TypeError):
+        out["reg_ind_fields"] = {}
+    return out
 
 
 def tool_settings_update(conn, comp_id, actor, reg_open=None, reg_modes=None, reg_note=None,
-                         reg_max_projects=None, reg_max_unit_entries=None):
+                         reg_max_projects=None, reg_max_unit_entries=None, reg_ind_fields=None):
     sets, vals = [], []
     if reg_open is not None:
         sets.append("reg_open=?"); vals.append(1 if reg_open else 0)
@@ -435,6 +440,16 @@ def tool_settings_update(conn, comp_id, actor, reg_open=None, reg_modes=None, re
         sets.append("reg_max_projects=?"); vals.append(max(0, int(reg_max_projects)))
     if reg_max_unit_entries is not None:
         sets.append("reg_max_unit_entries=?"); vals.append(max(0, int(reg_max_unit_entries)))
+    if reg_ind_fields is not None:
+        # R172 个人报名选手字段：性别/单位可调 required|optional|hidden（姓名/电话恒必填）
+        cur = tool_settings_get(conn, comp_id, actor).get("reg_ind_fields") or {}
+        fields = {"gender": cur.get("gender") or "required", "unit": cur.get("unit") or "optional"}
+        src = reg_ind_fields if isinstance(reg_ind_fields, dict) else {}
+        for k in ("gender", "unit"):
+            v = str(src.get(k) or "").strip()
+            if v in ("required", "optional", "hidden"):
+                fields[k] = v
+        sets.append("reg_ind_fields=?"); vals.append(json.dumps(fields, ensure_ascii=False))
     if not sets:
         raise ToolError("BAD_ARGS", "没有要修改的设置项")
     conn.execute("UPDATE competitions SET " + ",".join(sets) + " WHERE id=?", vals + [comp_id])
@@ -658,7 +673,8 @@ def _reg_tools():
                                             "reg_modes": {"type": "string", "description": "individual / unit / individual,unit"},
                                             "reg_note": {"type": "string", "description": "报名说明"},
                                             "reg_max_projects": {"type": "integer", "description": "每人限报项目数"},
-                                            "reg_max_unit_entries": {"type": "integer", "description": "单位报名上限"}},
+                                            "reg_max_unit_entries": {"type": "integer", "description": "单位报名上限"},
+                                            "reg_ind_fields": {"type": "object", "description": "个人报名选手字段配置 {gender: required|optional|hidden, unit: ...}；姓名/电话恒必填"}},
           "required": []}, "修改报名设置（写操作，仅传要改的字段）", ""),
         ("convert_registrations", "registration", True, False, tool_convert_registrations,
          {"type": "object", "properties": {}}, "将全部已通过报名按一人一号编入正式名单（写操作，自动去重，幂等）",

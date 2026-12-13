@@ -1936,3 +1936,13 @@ body.screen main { height: 100vh !important; }
   #reg-settings input, #reg-settings select, #reg-settings textarea,
   .reg-grid input, .reg-grid select, .proj-picker .pp-search { font-size: 16px; }
 }
+
+/* —— R172 报名两步式：顶部步骤导航（两页分步，降低单页复杂度） —— */
+.reg-steps { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; flex-wrap: wrap; }
+.reg-step { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 999px;
+  border: 1.5px solid var(--line-strong); background: var(--card); color: var(--ink-soft);
+  font-weight: 700; font-size: .95rem; }
+.reg-step.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+.reg-step.dim { opacity: .45; }
+.reg-step-sep { color: var(--muted); font-weight: 700; }
+.reg-step-num { font-weight: 800; }

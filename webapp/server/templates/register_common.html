@@ -1,0 +1,142 @@
+{# R172 报名页共享脚本片段：被 register / register_projects / register_unit 三个模板 include。
+   仅含数据与纯函数（选择器、身份缓存助手），不含页面初始化——各页自理。 #}
+var CID = {{ comp.id }};
+var MAXP = {{ reg.max_projects or 0 }};   /* R156 每人限报项目数（0=不限） */
+var PROJECTS = {{ projects | tojson }};
+{% if reg.modes | length > 1 %}var MULTI_MODE = true;{% else %}var MULTI_MODE = false;{% endif %}
+
+function el(tag, cls, html) { var d = document.createElement(tag); d.className = cls || ''; if (html !== undefined) d.innerHTML = html; return d; }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+  return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
+
+/* R153 项目选择器：list + 舞种明细/类别/集体标记 + 模糊搜索 + 大类/类别 tag 过滤。
+   项目多时（40+）搜索与过滤是唯一高效路径——chips 平铺在该场景下不可用。 */
+var DANCE_CATS = {"华尔兹": "摩登", "探戈": "摩登", "狐步": "摩登", "快步": "摩登", "维也纳华尔兹": "摩登",
+                  "伦巴": "拉丁", "恰恰": "拉丁", "牛仔": "拉丁", "桑巴": "拉丁", "斗牛": "拉丁",
+                  "平四": "交谊舞", "慢三": "交谊舞", "快三": "交谊舞", "慢四": "交谊舞", "吉特巴": "交谊舞"};
+function catsOf(p) {
+  var out = [];
+  (p.dances || []).forEach(function (d0) {
+    var c = DANCE_CATS[d0];
+    if (c && out.indexOf(c) < 0) out.push(c);
+  });
+  return out.length ? out : ["未标注"];
+}
+function projPicker(selected, onChange, partnerStore) {
+  partnerStore = partnerStore || {};
+  var box = el('div', 'proj-picker');
+  var search = el('input', 'pp-search');
+  search.placeholder = '🔍 搜项目名称 / 舞种 / 类别 / 说明…';
+  var bar = el('div', 'pp-filters');
+  var count = el('div', 'pp-count');
+  var list = el('div', 'pp-list');
+  var catSel = 'all', katSel = 'all';
+  var catSet = [], katSet = [];
+  PROJECTS.forEach(function (p) {
+    catsOf(p).forEach(function (c) { if (catSet.indexOf(c) < 0) catSet.push(c); });
+    if (p.category && katSet.indexOf(p.category) < 0) katSet.push(p.category);
+  });
+  function chipRow(label, items, get, set) {
+    var wrap = el('div', 'pp-fgroup');
+    wrap.appendChild(el('span', 'pp-flabel', label));
+    items.forEach(function (it) {
+      var b = el('button', 'pp-fchip' + (get() === it ? ' on' : ''), esc(it));
+      b.type = 'button';
+      b.onclick = function () {
+        set(get() === it ? 'all' : it);
+        paintFilters();
+        paint();
+      };
+      wrap.appendChild(b);
+    });
+    bar.appendChild(wrap);
+  }
+  function paintFilters() {
+    bar.innerHTML = '';
+    chipRow('舞种大类：', ['全部'].concat(catSet), function () { return catSel === 'all' ? '全部' : catSel; },
+            function (v) { catSel = (v === '全部') ? 'all' : v; });
+    if (katSet.length) {
+      chipRow('类别：', ['全部'].concat(katSet), function () { return catSel === 'all' ? '全部' : catSel; },
+              function (v) { katSel = (v === '全部') ? 'all' : v; });
+    }
+  }
+  function atLimit() { return MAXP > 0 && selected.length >= MAXP; }
+  function paint() {
+    var q = search.value.trim().toLowerCase();
+    list.innerHTML = '';
+    var n = 0, full = atLimit();
+    PROJECTS.forEach(function (p) {
+      var hay = (p.name + ' ' + (p.dances || []).join(' ') + ' ' + (p.category || '') + ' ' + (p.note || '')).toLowerCase();
+      if (q && hay.indexOf(q) < 0) return;
+      if (catSel !== 'all' && catsOf(p).indexOf(catSel) < 0) return;
+      if (katSel !== 'all' && p.category !== katSel) return;
+      n += 1;
+      var on = selected.indexOf(p.code) > -1;
+      var isD = p.pform === 'double';
+      var row = el('div', 'proj-item' + (on ? ' on' : '') + ((!on && full) ? ' full' : '') + (p.is_group ? ' group' : ''));
+      row.dataset.code = p.code;
+      row.setAttribute('role', 'checkbox');
+      row.setAttribute('aria-checked', on ? 'true' : 'false');
+      row.setAttribute('tabindex', '0');
+      /* R171p 单行紧凑：名称 + 舞种（溢出省略）；双人项目行内直接给舞伴输入
+         （未勾选置灰占位——勾选/取消都不改变行高，桌面点击不再跳动） */
+      row.innerHTML =
+        '<span class="pp-check" aria-hidden="true">' + (on ? '✓' : '') + '</span>' +
+        '<span class="pp-main"><b>' + esc(p.name) + '</b>' +
+        ((p.dances && p.dances.length) ? '<span class="pp-dances">舞种 ' + esc(p.dances.join('、')) + '</span>' : '') +
+        (window.PP_STATUS && window.PP_STATUS[p.code]
+          ? '<span class="tag ' + (window.PP_STATUS[p.code] === '已编入名单' ? 'acc' : '') + '">' + esc(window.PP_STATUS[p.code]) + '</span>' : '') +
+        '</span>' +
+        (isD ? '<span class="pp-partner"><input class="pp-partner-in" data-code="' + p.code +
+              '" aria-label="' + esc(p.name) + ' 的舞伴" placeholder="舞伴" value="' + esc(partnerStore[p.code] || '') + '"' +
+              (on ? '' : ' disabled title="勾选该双人项目后填写舞伴"') + '></span>' : '');
+      function toggle() {
+        if (!on && full) {
+          count.textContent = '已达每人限报 ' + MAXP + ' 项——如需调整请先取消已选项目';
+          count.classList.add('pp-limit');
+          setTimeout(function () { paint(); }, 1600);
+          return;
+        }
+        var i = selected.indexOf(p.code);
+        if (i > -1) selected.splice(i, 1); else selected.push(p.code);
+        paint();
+        if (onChange) onChange(selected);
+      }
+      row.onclick = toggle;
+      row.onkeydown = function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(); } };
+      list.appendChild(row);
+      var pin = row.querySelector('.pp-partner-in');
+      if (pin) {
+        ['click', 'keydown', 'keyup', 'keypress'].forEach(function (t) {
+          pin.addEventListener(t, function (e) { e.stopPropagation(); });
+        });
+        pin.oninput = function (e) { partnerStore[e.target.dataset.code] = e.target.value; };
+      }
+    });
+    if (!n) list.innerHTML = '<div class="muted pp-empty">没有匹配的项目——调整搜索词或筛选条件。</div>';
+    count.className = 'pp-count';
+    count.textContent = '已选 ' + selected.length +
+      (MAXP > 0 ? ' / 限报 ' + MAXP : '') + ' · 符合条件 ' + n + ' / 共 ' + PROJECTS.length;
+  }
+  search.oninput = paint;
+  paintFilters();
+  paint();
+  if (onChange) box.addEventListener('click', function () { setTimeout(function () { onChange(selected); }, 0); });
+  box.appendChild(search);
+  box.appendChild(bar);
+  box.appendChild(list);
+  box.appendChild(count);
+  return box;
+}
+function pickedProjects(root) {
+  return Array.prototype.map.call(root.querySelectorAll('.proj-item.on'), function (r) { return r.dataset.code; });
+}
+
+/* R172 身份缓存助手：两页之间传递选手身份（姓名/电话为定位键，恒存） */
+function readIdent() {
+  try { return JSON.parse(localStorage.getItem('regIdent:' + CID) || 'null') || {}; }
+  catch (e) { return {}; }
+}
+function saveIdent(o) {
+  try { localStorage.setItem('regIdent:' + CID, JSON.stringify(o)); } catch (e) {}
+}

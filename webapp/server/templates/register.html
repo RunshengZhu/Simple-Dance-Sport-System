@@ -6,479 +6,134 @@
 {% if closed %}
 <div class="card"><p class="muted">报名尚未开放。开放后可在此页提交报名；也可回到<a href="/competitions/{{ comp.id }}">赛事主页</a>查看赛程与成绩。</p></div>
 {% else %}
+
+{% if 'individual' in reg.modes %}
+{# R172 步骤导航：两页分步，降低单页复杂度 #}
+<nav class="reg-steps" aria-label="报名步骤">
+  <span class="reg-step on"><span class="reg-step-num">①</span> 填写信息</span>
+  <span class="reg-step-sep" aria-hidden="true">→</span>
+  <a class="reg-step dim" id="step2-link" href="/competitions/{{ comp.id }}/register/projects">② 选择项目</a>
+</nav>
+{% endif %}
+
 {% if reg.note %}<div class="card"><b>报名须知</b><p class="muted" style="white-space:pre-wrap;margin:6px 0 0">{{ reg.note }}</p></div>{% endif %}
 
-<div class="card" id="reg-form-card">
-<div class="reg-mode-tabs">
-  {% for m in reg.modes %}
-  <button type="button" class="reg-tab {{ 'active' if loop.first }}" data-mode="{{ m }}">{{ "个人报名" if m == "individual" else "单位报名（批量）" }}</button>
-  {% endfor %}
+{% if 'individual' in reg.modes %}
+<div class="card" id="id-card">
+  <b>选手信息</b>
+  <p class="muted" style="margin:6px 0 10px">姓名和手机号用于定位你的报名，提交后可随时回来修改。{% if reg.ind_fields.gender != 'hidden' or reg.ind_fields.unit != 'hidden' %}其余字段按赛事要求填写。{% endif %}</p>
+  <div class="reg-grid" id="identity-row">
+    <div><label>姓名 *</label><input id="f2-name" placeholder="选手姓名" autocomplete="name"></div>
+    <div><label>手机号 *</label><input id="f2-phone" inputmode="tel" placeholder="手机号" autocomplete="tel"></div>
+    {% if reg.ind_fields.gender != 'hidden' %}
+    <div><label>性别 {% if reg.ind_fields.gender == 'required' %}*{% else %}（选填）{% endif %}</label>
+      <select id="f2-gender"><option value="">请选择</option><option value="男">男</option><option value="女">女</option></select></div>
+    {% endif %}
+    {% if reg.ind_fields.unit != 'hidden' %}
+    <div><label>单位 {% if reg.ind_fields.unit == 'required' %}*{% else %}（选填）{% endif %}</label><input id="f2-unit" placeholder="学校 / 俱乐部名称"></div>
+    {% endif %}
+  </div>
+  <div class="exist-banner muted" style="display:none;margin:8px 0 0"></div>
+  <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <button class="btn big" id="goto-step2">下一步：选择项目 →</button>
+    <span id="id-msg" class="muted"></span>
+  </div>
 </div>
+{% endif %}
 
-<div id="unit-code-row" style="display:none">
-  <label>单位报名口令</label>
-  <input id="f-unit-code" placeholder="由赛事方提供" autocomplete="off">
+{% if 'unit' in reg.modes %}
+<div class="card" style="margin-top:12px">
+  <b>单位 / 领队批量报名</b>
+  <p class="muted" style="margin:6px 0 8px">以单位为单位一次性提交多名队员（含批量导入）。</p>
+  <a class="btn secondary" href="/competitions/{{ comp.id }}/register/unit">进入单位报名 →</a>
 </div>
-<div class="reg-grid" id="contact-row" style="display:none">
-  <div><label>单位名称 *</label><input id="u-unit" placeholder="学校/俱乐部全称"></div>
-  <div><label>联系人（领队）*</label><input id="u-contact" placeholder="姓名"></div>
-  <div><label>联系电话（领队）*</label><input id="u-phone" inputmode="tel" placeholder="手机号"></div>
-</div>
-<div class="reg-grid" id="identity-row">
-  <div id="f2-name-wrap"><label>姓名 *</label><input id="f2-name" placeholder="选手姓名"></div>
-  <div id="f2-gender-wrap"><label>性别 *</label><select id="f2-gender"><option value="">请选择</option><option value="男">男</option><option value="女">女</option></select></div>
-  <div id="f2-phone-wrap"><label>手机号 *</label><input id="f2-phone" inputmode="tel" placeholder="手机号"></div>
-  <div id="f2-unit-wrap"><label>单位（选填）</label><input id="f2-unit" placeholder="单位名称（选填）"></div>
-</div>
-
-<p class="muted" style="margin:10px 0 4px">在「报名项目」里点选（可多选）；双人项目在条目内填写舞伴。项目多时用搜索或舞种/类别标签过滤。</p>
-<div id="members"></div>
-<button class="btn secondary" id="add-member" style="display:none">＋ 添加一名成员</button>
-<div id="unit-import" style="display:none;margin:8px 0;border:1px dashed var(--line,#ddd);border-radius:8px;padding:8px 10px">
-  <b>批量导入队员</b>
-  <p class="muted" style="margin:4px 0">统一格式：姓名, 性别(男/女), 身份(选填), 搭档姓名(选填), 项目编号（多个用 / 分隔，编号见下方项目列表）。
-  <a href="/api/public/events/{{ comp.id }}/unit-register-template" target="_blank">下载导入模板（首行为示例）</a></p>
-  <input type="file" id="unit-import-file" accept=".csv">
-  <span id="unit-import-msg" class="muted"></span>
-</div>
-<div class="reg-grid"><div><label>备注</label><input id="f-note" placeholder="选填"></div></div>
-<button class="btn big" id="reg-submit">提交报名</button>
-<div id="reg-msg"></div>
-</div>
-
-<div class="card" id="reg-done" style="display:none">
-  <h2>✅ 提交成功</h2>
-  <p class="muted" id="done-count"></p>
-  <p class="muted" style="margin:4px 0 0">按姓名+手机号可随时回来查看或修改（本页自动记忆）。</p>
-  <div id="done-warnings" class="card" style="display:none;border-color:var(--gold);margin:8px 0"></div>
-  <button class="btn secondary" id="reg-again">再报一组</button>
-</div>
+{% endif %}
 
 {% endif %}
 {% endblock %}
 {% block scripts %}
 {% if not closed %}
-var CID = {{ comp.id }}, MODES = {{ reg.modes | tojson }}, NEED_UNIT_CODE = {{ 'true' if reg.unit_code else 'false' }};
-var MAXP = {{ reg.max_projects or 0 }};   /* R156 每人限报项目数（0=不限） */
-var PROJECTS = {{ projects | tojson }};
-var MODE = MODES[0] || 'individual';
+{% include "register_common.html" %}
+var IND_F = {{ reg.ind_fields | tojson }};
 
-function el(tag, cls, html) { var d = document.createElement(tag); d.className = cls || ''; if (html !== undefined) d.innerHTML = html; return d; }
-function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
-  return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
+/* R172 第一步：身份填写 → 校验 → 缓存 → 进入第二步。
+   姓名+手机 blur 即查询现有报名（两态提示：全新 / 已有 N 项）。 */
+(function () {
+  var nameEl = document.getElementById('f2-name');
+  var phoneEl = document.getElementById('f2-phone');
+  var genderEl = document.getElementById('f2-gender');
+  var unitEl = document.getElementById('f2-unit');
+  var banner = document.querySelector('.exist-banner');
+  var msg = document.getElementById('id-msg');
+  var step2 = document.getElementById('step2-link');
+  var loadedKey = '';
 
-/* R153 项目选择器：list + 舞种明细/类别/集体标记 + 模糊搜索 + 大类/类别 tag 过滤。
-   项目多时（40+）搜索与过滤是唯一高效路径——chips 平铺在该场景下不可用。 */
-var DANCE_CATS = {"华尔兹": "摩登", "探戈": "摩登", "狐步": "摩登", "快步": "摩登", "维也纳华尔兹": "摩登",
-                  "伦巴": "拉丁", "恰恰": "拉丁", "牛仔": "拉丁", "桑巴": "拉丁", "斗牛": "拉丁",
-                  "平四": "交谊舞", "慢三": "交谊舞", "快三": "交谊舞", "慢四": "交谊舞", "吉特巴": "交谊舞"};
-function catsOf(p) {
-  var out = [];
-  (p.dances || []).forEach(function (d0) {
-    var c = DANCE_CATS[d0];
-    if (c && out.indexOf(c) < 0) out.push(c);
-  });
-  return out.length ? out : ["未标注"];
-}
-function projPicker(selected, onChange, partnerStore) {
-  partnerStore = partnerStore || {};
-  var box = el('div', 'proj-picker');
-  var search = el('input', 'pp-search');
-  search.placeholder = '🔍 搜项目名称 / 舞种 / 类别 / 说明…';
-  var bar = el('div', 'pp-filters');
-  var count = el('div', 'pp-count');
-  var list = el('div', 'pp-list');
-  var catSel = 'all', katSel = 'all';
-  var catSet = [], katSet = [];
-  PROJECTS.forEach(function (p) {
-    catsOf(p).forEach(function (c) { if (catSet.indexOf(c) < 0) catSet.push(c); });
-    if (p.category && katSet.indexOf(p.category) < 0) katSet.push(p.category);
-  });
-  function chipRow(label, items, get, set) {
-    var wrap = el('div', 'pp-fgroup');
-    wrap.appendChild(el('span', 'pp-flabel', label));
-    items.forEach(function (it) {
-      var b = el('button', 'pp-fchip' + (get() === it ? ' on' : ''), esc(it));
-      b.type = 'button';
-      b.onclick = function () {
-        set(get() === it ? 'all' : it);
-        paintFilters();
-        paint();
-      };
-      wrap.appendChild(b);
-    });
-    bar.appendChild(wrap);
+  /* 回访预填（缓存便捷填入，不自动提交） */
+  var saved = readIdent();
+  if (saved) {
+    if (nameEl) nameEl.value = saved.name || '';
+    phoneEl.value = saved.phone || '';
+    if (genderEl && saved.gender) genderEl.value = saved.gender;
+    if (unitEl) unitEl.value = saved.unit || '';
   }
-  function paintFilters() {
-    bar.innerHTML = '';
-    chipRow('舞种大类：', ['全部'].concat(catSet), function () { return catSel === 'all' ? '全部' : catSel; },
-            function (v) { catSel = (v === '全部') ? 'all' : v; });
-    if (katSet.length) {
-      chipRow('类别：', ['全部'].concat(katSet), function () { return katSel === 'all' ? '全部' : katSel; },
-              function (v) { katSel = (v === '全部') ? 'all' : v; });
+
+  function identOk() {
+    return (nameEl ? nameEl.value.trim() : '') && phoneEl.value.trim();
+  }
+  /* 步骤导航：身份齐备才放开第二步入口 */
+  function paintStep() {
+    if (step2) {
+      var ok = identOk();
+      step2.classList.toggle('dim', !ok);
+      if (ok) step2.removeAttribute('aria-disabled'); else step2.setAttribute('aria-disabled', 'true');
     }
   }
-  function atLimit() { return MAXP > 0 && selected.length >= MAXP; }
-  function paint() {
-    var q = search.value.trim().toLowerCase();
-    list.innerHTML = '';
-    var n = 0, full = atLimit();
-    PROJECTS.forEach(function (p) {
-      var hay = (p.name + ' ' + (p.dances || []).join(' ') + ' ' + (p.category || '') + ' ' + (p.note || '')).toLowerCase();
-      if (q && hay.indexOf(q) < 0) return;
-      if (catSel !== 'all' && catsOf(p).indexOf(catSel) < 0) return;
-      if (katSel !== 'all' && p.category !== katSel) return;
-      n += 1;
-      var on = selected.indexOf(p.code) > -1;
-      var isD = p.pform === 'double';
-      var row = el('div', 'proj-item' + (on ? ' on' : '') + ((!on && full) ? ' full' : '') + (p.is_group ? ' group' : ''));
-      row.dataset.code = p.code;
-      row.setAttribute('role', 'checkbox');
-      row.setAttribute('aria-checked', on ? 'true' : 'false');
-      row.setAttribute('tabindex', '0');
-      /* R171p 单行紧凑：名称 + 舞种（溢出省略）；双人项目行内直接给舞伴输入
-         （未勾选置灰占位——勾选/取消都不改变行高，桌面点击不再跳动） */
-      row.innerHTML =
-        '<span class="pp-check" aria-hidden="true">' + (on ? '✓' : '') + '</span>' +
-        '<span class="pp-main"><b>' + esc(p.name) + '</b>' +
-        ((p.dances && p.dances.length) ? '<span class="pp-dances">舞种 ' + esc(p.dances.join('、')) + '</span>' : '') +
-        (window.PP_STATUS && window.PP_STATUS[p.code]
-          ? '<span class="tag ' + (window.PP_STATUS[p.code] === '已编入名单' ? 'acc' : '') + '">' + esc(window.PP_STATUS[p.code]) + '</span>' : '') +
-        '</span>' +
-        (isD ? '<span class="pp-partner"><input class="pp-partner-in" data-code="' + p.code +
-              '" aria-label="' + esc(p.name) + ' 的舞伴" placeholder="舞伴" value="' + esc(partnerStore[p.code] || '') + '"' +
-              (on ? '' : ' disabled title="勾选该双人项目后填写舞伴"') + '></span>' : '');
-      function toggle() {
-        if (!on && full) {
-          count.textContent = '已达每人限报 ' + MAXP + ' 项——如需调整请先取消已选项目';
-          count.classList.add('pp-limit');
-          setTimeout(function () { paint(); }, 1600);
-          return;
-        }
-        var i = selected.indexOf(p.code);
-        if (i > -1) selected.splice(i, 1); else selected.push(p.code);
-        paint();
-        if (onChange) onChange(selected);
-      }
-      row.onclick = toggle;
-      row.onkeydown = function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(); } };
-      list.appendChild(row);
-      var pin = row.querySelector('.pp-partner-in');
-      if (pin) {
-        ['click', 'keydown', 'keyup', 'keypress'].forEach(function (t) {
-          pin.addEventListener(t, function (e) { e.stopPropagation(); });
-        });
-        pin.oninput = function (e) { partnerStore[e.target.dataset.code] = e.target.value; };
+  if (step2) {
+    step2.addEventListener('click', function (e) {
+      if (!identOk()) {
+        e.preventDefault();
+        msg.textContent = '请先填写姓名和手机号，再进入下一步。';
+        msg.className = 'muted';
+        nameEl && nameEl.focus();
       }
     });
-    if (!n) list.innerHTML = '<div class="muted pp-empty">没有匹配的项目——调整搜索词或筛选条件。</div>';
-    count.className = 'pp-count';
-    count.textContent = '已选 ' + selected.length +
-      (MAXP > 0 ? ' / 限报 ' + MAXP : '') + ' · 符合条件 ' + n + ' / 共 ' + PROJECTS.length;
   }
-  search.oninput = paint;
-  paintFilters();
-  paint();
-  if (onChange) box.addEventListener('click', function () { setTimeout(function () { onChange(selected); }, 0); });
-  box.appendChild(search);
-  box.appendChild(bar);
-  box.appendChild(list);
-  box.appendChild(count);
-  return box;
-}
-function pickedProjects(root) {
-  return Array.prototype.map.call(root.querySelectorAll('.proj-item.on'), function (r) { return r.dataset.code; });
-}
 
-/* R153 单位报名模板导入（客户端解析 → 成员行批量生成 → 正常检查后提交） */
-document.getElementById('unit-import-file').onchange = function () {
-  var f = this.files[0];
-  if (!f) return;
-  var rd = new FileReader();
-  rd.onload = function () {
-    var lines = String(rd.result).split(/\r?\n/).map(function (x) { return x.trim(); })
-      .filter(function (x) { return x && !/^姓名\s*,/.test(x) && !/^（/.test(x); });
-    var rows = [];
-    var problems = [];
-    lines.forEach(function (line, i) {
-      var cells = line.split(',').map(function (x) { return x.trim(); });
-      while (cells.length < 5) cells.push('');
-      var name = cells[0], gender = cells[1], role = cells[2], partner = cells[3];
-      var raw = (cells[4] || '').replace(/／/g, '/').replace(/、/g, ',');
-      var projs = raw.split('/').map(function (x) { return x.trim(); }).filter(Boolean);
-      if (name.indexOf('【示例】') === 0) return;   // 模板示例行
-      if (!name) { problems.push('第 ' + (i + 1) + ' 行缺姓名'); return; }
-      if (['男', '女'].indexOf(gender) < 0) { problems.push('第 ' + (i + 1) + ' 行（' + name + '）性别须为 男/女'); }
-      var bad = projs.filter(function (c0) { return !PROJECTS.some(function (p) { return p.code === c0; }); });
-      if (projs.length && bad.length) problems.push('第 ' + (i + 1) + ' 行（' + name + '）项目编号无效: ' + bad.join(','));
-      rows.push({name: name, gender: gender, role: role, partner: partner, projects: projs});
-    });
-    var msg = document.getElementById('unit-import-msg');
-    if (problems.length) { msg.textContent = problems.join('；'); return; }
-    if (!rows.length) { msg.textContent = '未解析到有效行（模板首行示例会被自动跳过）'; return; }
-    document.getElementById('members').innerHTML = '';
-    rows.forEach(function (r0) {
-      addMember();
-      var row0 = document.querySelectorAll('.member-row');
-      var rr = row0[row0.length - 1];
-      rr.querySelector('.m-name').value = r0.name;
-      if (r0.gender === '男' || r0.gender === '女') rr.querySelector('.m-gender').value = r0.gender;
-      if (r0.role) {
-        var det = rr.querySelector('.member-more summary');
-        if (det && !rr.querySelector('.member-more[open]')) det.click();
-        rr.querySelector('.m-role').value = r0.role;
+  function queryExisting() {
+    if (!identOk() || !banner) return;
+    var key = (nameEl ? nameEl.value.trim() : '') + '|' + phoneEl.value.trim();
+    if (loadedKey === key) return;
+    loadedKey = key;
+    api('GET', '/api/public/events/' + CID + '/my-registrations?name=' + encodeURIComponent(nameEl ? nameEl.value.trim() : '') +
+        '&phone=' + encodeURIComponent(phoneEl.value.trim())).then(function (d0) {
+      if (!d0.found) {
+        banner.textContent = '未找到现有报名——继续下一步将创建新报名。';
+      } else {
+        banner.textContent = '已找到你的报名 ' + d0.entries.length + ' 项——下一步可直接修改项目或舞伴并重新提交。';
       }
-      /* R171m 按项目舞伴回填（导入的 r0.partners 为 JSON 字符串） */
-      try {
-        var pm = JSON.parse(r0.partners || '{}');
-        Object.keys(pm).forEach(function (c) {
-          if (rr._partners) rr._partners[c] = pm[c];
-        });
-      } catch (e0) {}
-      // 项目编号 → picker 勾选（按 data-code 找行）
-      r0.projects.forEach(function (c0) {
-        var item = rr.querySelector('.proj-item[data-code="' + c0.replace(/"/g, '\\"') + '"]');
-        if (item) item.click();
-      });
-    });
-    msg.textContent = '已导入 ' + rows.length + ' 名队员——核对无误后点「提交报名」。';
-    toast('模板导入完成：' + rows.length + ' 名队员', 'ok');
+      banner.style.display = '';
+    }).catch(function () {});
+  }
+  nameEl && nameEl.addEventListener('blur', queryExisting);
+  phoneEl.addEventListener('blur', queryExisting);
+
+  document.getElementById('goto-step2').onclick = function () {
+    msg.textContent = '';
+    var name = nameEl ? nameEl.value.trim() : '';
+    var phone = phoneEl.value.trim();
+    var gender = genderEl ? genderEl.value : '';
+    var unit = unitEl ? unitEl.value.trim() : '';
+    if (!name) { msg.textContent = '请填写姓名'; nameEl && nameEl.focus(); return; }
+    if (!phone) { msg.textContent = '请填写手机号'; phoneEl.focus(); return; }
+    if (IND_F.gender === 'required' && !gender) { msg.textContent = '请选择性别'; genderEl && genderEl.focus(); return; }
+    if (IND_F.unit === 'required' && !unit) { msg.textContent = '请填写单位'; unitEl && unitEl.focus(); return; }
+    saveIdent({ name: name, phone: phone, gender: gender, unit: unit });
+    location.href = '/competitions/' + CID + '/register/projects';
   };
-  rd.readAsText(f, 'utf-8');
-};
 
-/* 成员行（单位模式多行；个人模式单行）。
-   R149：必填项（姓名/性别/项目）保持外露，选填项折进「补充信息」。
-   R154：舞伴姓名常驻主区（双人项目必填口径）；勾选双人项目时高亮提醒，
-   勾选集体项目时提示以队伍为单位。 */
-function addMember() {
-  var d = el('div', 'card member-row');
-  var unitHtml = MODE === 'unit'
-    ? '<div><label>单位（选填）</label><input class="m-unit" placeholder="不填则用报名单位"></div>'
-    : '<div><label>单位</label><input class="m-unit" placeholder="单位名称（选填）"></div>';
-  /* R171t 两步式：个人模式身份在 identity-row（第一步），成员行只承载第二步（项目/队伍/舞伴） */
-  d.innerHTML = (MODE === 'unit' ?
-    '<div class="reg-grid">' +
-    '<div><label class="m-name-label">姓名 *</label><input class="m-name" placeholder="选手姓名"></div>' +
-    '<div><label>性别 *</label><select class="m-gender"><option value="">请选择</option><option value="男">男</option><option value="女">女</option></select></div>' +
-    '</div>' : '') +
-    /* R159 队列舞：队伍名称 + 队员名单（勾选集体项目时显示） */
-    '<div class="team-box" style="display:none;border:1px dashed var(--line-strong,#ccc);border-radius:10px;padding:8px 10px;margin:8px 0">' +
-    '<label class="muted">队员名单 * <span class="muted">（每行一位舞者姓名，按上场顺序填写；用于成绩公示与荣誉证书）</span></label>' +
-    '<textarea class="m-team" rows="4" placeholder="队员一\n队员二\n队员三…"></textarea>' +
-    '</div>' +
-    '<div class="exist-banner muted" style="display:none"></div>' +
-    '<div class="pform-hint muted" style="display:none"></div><label class="muted">报名项目 *</label>';
-  var pstore = {};
-  /* R171t 两态交互：姓名+手机查询现有报名——有则载入（管理态），无则全新新增 */
-  if (MODE === 'individual') {
-    var loadedKey = '';
-    var loadExisting = function () {
-      var nm = document.getElementById('f2-name').value.trim();
-      var ph = document.getElementById('f2-phone').value.trim();
-      if (!nm || !ph) return;
-      var key = nm + '|' + ph;
-      if (loadedKey === key) return;
-      loadedKey = key;
-      api('GET', '/api/public/events/' + CID + '/my-registrations?name=' + encodeURIComponent(nm) +
-          '&phone=' + encodeURIComponent(ph)).then(function (d0) {
-        var banner = d.querySelector('.exist-banner');
-        if (!d0.found) {
-          if (banner) { banner.textContent = '未找到现有报名——提交后将创建新报名。'; banner.style.display = ''; }
-          return;
-        }
-        /* 载入：按项目勾选 + 舞伴预填（值先进 store，再点击选中使 paint 带出） */
-        d0.entries.forEach(function (e0) {
-          if (d._partners) d._partners[e0.project] = e0.partner;
-          window.PP_STATUS = window.PP_STATUS || {};
-          window.PP_STATUS[e0.project] = e0.status_label;
-        });
-        d0.entries.forEach(function (e0) {
-          var it = d.querySelector('.proj-item[data-code="' + e0.project + '"]');
-          if (it && !it.classList.contains('on')) it.dispatchEvent(new MouseEvent('click', {bubbles: true}));
-        });
-        var gsel = document.getElementById('f2-gender');
-        if (gsel && !gsel.value && d0.gender) gsel.value = d0.gender;
-        var uin = document.getElementById('f2-unit');
-        if (uin && !uin.value && d0.unit) uin.value = d0.unit;
-        if (banner) { banner.textContent = '已载入现有报名 ' + d0.entries.length +
-          ' 项——可直接增删项目或修改舞伴后重新提交；取消勾选的项目将自动放弃。'; banner.style.display = ''; }
-        var btn = document.getElementById('reg-submit');
-        if (btn) btn.textContent = '更新我的报名';
-      });
-    }
-    document.getElementById('f2-name').addEventListener('blur', loadExisting);
-    document.getElementById('f2-phone').addEventListener('blur', loadExisting);
-    /* 回访：身份缓存已预填姓名+手机 → 自动查询载入现有报名（管理态） */
-    if (document.getElementById('f2-name').value.trim() && document.getElementById('f2-phone').value.trim()) loadExisting();
-  }
-  var picker = projPicker(d._picked = [], function (picked) {
-    var pforms = {};
-    PROJECTS.forEach(function (p) { pforms[p.code] = p.pform; });
-    var hasDouble = picked.some(function (c) { return pforms[c] === 'double'; });
-    var hasGroup = picked.some(function (c) { return pforms[c] === 'group'; });
-    var hint = d.querySelector('.pform-hint');
-    if (hint) {
-      hint.style.display = (hasGroup || hasDouble) ? '' : 'none';
-      hint.textContent = hasGroup ? '已勾选集体/队列舞项目——以队伍为单位报名（队名填姓名列），按评分计名次，全队均可获荣誉证书。' : '';
-    }
-    var box = d.querySelector('.team-box');
-    var nl = d.querySelector('.m-name-label');
-    if (box) box.style.display = hasGroup ? '' : 'none';
-    if (nl) nl.textContent = hasGroup ? '队伍名称 *' : '姓名 *';
-    var mi = d.querySelector('.m-name');
-    if (mi && hasGroup) mi.placeholder = '队伍名称（如：校队列舞一队）';
-    else if (mi) mi.placeholder = '选手姓名';
-  }, pstore);   /* R171t 传入 pstore：paint 预填与查询载入共用同一舞伴存储 */
-
-  d.appendChild(picker);
-  d._partners = pstore;
-  var more = el('details', 'member-more');
-  more.innerHTML = '<summary>补充信息（选填：' + (MODE === 'unit' ? '单位 / ' : '') + '身份 / 舞伴单位）</summary>' +
-    '<div class="reg-grid">' +
-    (MODE === 'unit' ? unitHtml : '') +
-    '<div><label>身份</label><input class="m-role" placeholder="如：新生 / 老生"></div>' +
-    '<div><label>舞伴单位</label><input class="m-punit" placeholder="选填"></div>' +
-    '<div><label>舞伴身份</label><input class="m-prole" placeholder="如：新生"></div>' +
-    '</div>';
-  d.appendChild(more);
-  if (MODE === 'unit' && document.querySelectorAll('.member-row').length > 0) {
-    var rm = el('button', 'btn small danger', '移除此成员');
-    rm.type = 'button';
-    rm.onclick = function () { d.remove(); };
-    d.appendChild(rm);
-  }
-  document.getElementById('members').appendChild(d);
-}
-
-/* 模式切换 */
-function setMode(m) {
-  MODE = m;
-  document.querySelectorAll('.reg-tab').forEach(function (t) { t.classList.toggle('active', t.dataset.mode === m); });
-  document.getElementById('members').innerHTML = '';
-  document.getElementById('unit-code-row').style.display = (m === 'unit' && NEED_UNIT_CODE) ? '' : 'none';
-  document.getElementById('contact-row').style.display = m === 'unit' ? '' : 'none';   /* R171t 单位模式联系=领队 */
-  document.getElementById('identity-row').style.display = m === 'individual' ? '' : 'none';   /* R171t 个人模式：身份卡即选手 */
-  document.getElementById('add-member').style.display = m === 'unit' ? '' : 'none';
-  if (m === 'individual') {
-    /* R171w 身份缓存：浏览器记忆姓名/性别/手机/单位，回访自动预填（便捷填入，不自动提交） */
-    try {
-      var savedId = JSON.parse(localStorage.getItem('regIdent:' + CID) || 'null');
-      if (savedId) {
-        document.getElementById('f2-name').value = savedId.name || '';
-        if (savedId.gender) document.getElementById('f2-gender').value = savedId.gender;
-        document.getElementById('f2-phone').value = savedId.phone || '';
-        document.getElementById('f2-unit').value = savedId.unit || '';
-      }
-    } catch (e0) {}
-  }
-  document.getElementById('unit-import').style.display = m === 'unit' ? '' : 'none';
-  addMember();
-}
-document.querySelectorAll('.reg-tab').forEach(function (t) {
-  t.onclick = function () { setMode(t.dataset.mode); };
-});
-document.getElementById('add-member').onclick = addMember;
-setMode(MODE);
-
-/* 提交 */
-document.getElementById('reg-submit').onclick = async function () {
-  var btn = this, msg = document.getElementById('reg-msg');
-  msg.textContent = '';
-  var members = [];
-  var okForm = true;
-  var missPartnerNames = [];
-  document.querySelectorAll('.member-row').forEach(function (row) {
-    var name, gender, memPhone, unitSelf;
-    if (MODE === 'individual') {
-      name = document.getElementById('f2-name').value.trim();
-      gender = document.getElementById('f2-gender').value;
-      memPhone = document.getElementById('f2-phone').value.trim();
-      unitSelf = document.getElementById('f2-unit').value.trim();
-    } else {
-      name = row.querySelector('.m-name').value.trim();
-      gender = row.querySelector('.m-gender').value;
-      memPhone = '';
-      unitSelf = row.querySelector('.m-unit') ? row.querySelector('.m-unit').value.trim() : '';
-    }
-    /* R171n 以 DOM 为准：项目列表同样取自勾选态（修复重构后 projs 未定义的静默失败） */
-    var projs = Array.prototype.map.call(
-      row.querySelectorAll('.proj-item.on'), function (i0) { return i0.dataset.code; });
-    if (!name || !projs.length) { okForm = false; }
-    if (!gender) okForm = false;
-    if (MODE === 'individual' && !memPhone) okForm = false;
-    var partnersMap = {}, firstPartner = '';
-    /* R171n 以 DOM 为准：直接读项目条目内嵌的舞伴输入（render 时只挂在已选双人项目上） */
-    row.querySelectorAll('.proj-item.on .pp-partner input').forEach(function (i) {
-      var c = i.dataset.code, v = i.value.trim();
-      var p0 = PROJECTS.filter(function (p) { return p.code === c; })[0];
-      if (!p0 || p0.pform !== 'double') return;
-      if (!v) { okForm = false; missPartnerNames.push(p0.name); }
-      else { partnersMap[c] = v; if (!firstPartner) firstPartner = v; }
-    });
-    members.push({ name: name,
-      gender: gender,
-      phone: memPhone,
-      unit: unitSelf,
-      role: row.querySelector('.m-role').value.trim(),
-      partner: firstPartner,
-      partners: partnersMap,
-      partner_unit: row.querySelector('.m-punit').value.trim(),
-      partner_role: row.querySelector('.m-prole').value.trim(),
-      team_members: (row.querySelector('.m-team').value || '').split(/\n+/)
-        .map(function (x) { return x.trim(); }).filter(Boolean),
-      projects: projs });
-  });
-  if (missPartnerNames.length) {
-    okForm = false;
-    msg.textContent = '以下项目的舞伴未填：' + missPartnerNames.join('、');
-  }
-  if (!okForm) {
-    if (!msg.textContent) msg.textContent = '请补全成员姓名、性别、联系电话、报名项目；勾选的双人项目需按项目填写舞伴（集体项目填队伍名）';
-    msg.className = 'err';
-    return;
-  }
-  btn.disabled = true;
-  try {
-    var r = await api('POST', '/api/public/events/' + CID + '/register', {
-      mode: MODE,
-      unit: document.getElementById('u-unit').value.trim(),
-      contact_name: MODE === 'unit' ? document.getElementById('u-contact').value.trim() : (members[0] ? members[0].name : ''),
-      contact_phone: MODE === 'unit' ? document.getElementById('u-phone').value.trim() : (members[0] ? members[0].phone : ''),
-      unit_code: document.getElementById('f-unit-code').value.trim(),
-      note: document.getElementById('f-note').value.trim(),
-      members: members
-    });
-    document.getElementById('reg-form-card').style.display = 'none';
-    document.getElementById('reg-done').style.display = '';
-    document.getElementById('done-count').textContent = '共提交 ' + r.count + ' 条报名' +
-      (r.merged ? '；其中 ' + r.merged + ' 条已合并到您之前的报名（提交码不变）' : '') +
-      (r.problems && r.problems.length ? '；说明：' + r.problems.join('；') : '');
-    /* R152 跨提交码查重警告：互报/跨单位/已在名单——提交者当场知情，管理员审核时裁决 */
-    var wbox = document.getElementById('done-warnings');
-    wbox.innerHTML = '';
-    wbox.style.display = 'none';
-    if (r.warnings && r.warnings.length) {
-      wbox.style.display = '';
-      wbox.innerHTML = '<b>⚠️ 查重提示</b><ul style="margin:6px 0 0;padding-left:20px">' +
-        r.warnings.map(function (w) { return '<li>' + esc(w) + '——若为重复报名请勿再次提交，由赛事管理员审核确认。</li>'; }).join('') + '</ul>';
-    }
-    /* R171w 身份缓存：成功提交后记忆，下次回访自动预填 */
-    try {
-      localStorage.setItem('regIdent:' + CID, JSON.stringify({
-        name: members[0].name, gender: members[0].gender,
-        phone: members[0].phone, unit: members[0].unit}));
-    } catch (e0) {}
-    document.getElementById('reg-done').scrollIntoView({block: 'start'});   // R152：滚到成功卡，警告卡不被 header 遮挡
-  } catch (e) { msg.className = 'err'; msg.textContent = e.message; }
-  btn.disabled = false;
-};
-document.getElementById('reg-again').onclick = function () {
-  document.getElementById('reg-done').style.display = 'none';
-  document.getElementById('reg-form-card').style.display = '';
-  setMode(MODE);
-};
-
-
+  nameEl && nameEl.addEventListener('input', paintStep);
+  phoneEl.addEventListener('input', paintStep);
+  paintStep();
+})();
 {% endif %}
 {% endblock %}

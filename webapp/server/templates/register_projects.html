@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}选择项目 · {{ comp.name }}{% endblock %}
+{% block nav %}<a href="/competitions/{{ comp.id }}">← 赛事主页</a>{% endblock %}
+{% block content %}
+<h1>{{ comp.name }} <span class="muted">选择项目</span></h1>
+{% if closed %}
+<div class="card"><p class="muted">报名尚未开放。也可回到<a href="/competitions/{{ comp.id }}">赛事主页</a>查看赛程与成绩。</p></div>
+{% else %}
+
+<nav class="reg-steps" aria-label="报名步骤">
+  <a class="reg-step" href="/competitions/{{ comp.id }}/register"><span class="reg-step-num">①</span> 填写信息</a>
+  <span class="reg-step-sep" aria-hidden="true">→</span>
+  <span class="reg-step on"><span class="reg-step-num">②</span> 选择项目</span>
+</nav>
+
+<div class="card" id="ident-chip" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+  <span id="ident-text" class="muted">读取身份中…</span>
+  <a class="btn small secondary" href="/competitions/{{ comp.id }}/register">修改身份</a>
+</div>
+
+{% if reg.note %}<div class="card" style="margin-top:12px"><b>报名须知</b><p class="muted" style="white-space:pre-wrap;margin:6px 0 0">{{ reg.note }}</p></div>{% endif %}
+
+<div class="card" id="reg-form-card" style="margin-top:12px">
+<p class="muted" style="margin:10px 0 4px">点选项目（可多选{% if reg.max_projects %}，限报 {{ reg.max_projects }} 项{% endif %}）；双人项目在条目内填写舞伴。项目多时用搜索或舞种/类别标签过滤。</p>
+<div id="members"></div>
+<div class="reg-grid"><div><label>备注</label><input id="f-note" placeholder="选填"></div></div>
+<button class="btn big" id="reg-submit">提交报名</button>
+<div id="reg-msg"></div>
+</div>
+
+<div class="card" id="reg-done" style="display:none;margin-top:12px">
+  <h2>✅ 提交成功</h2>
+  <p class="muted" id="done-count"></p>
+  <p class="muted" style="margin:4px 0 0">按姓名+手机号可随时回来查看或修改（本页自动记忆）。</p>
+  <div id="done-warnings" class="card" style="display:none;border-color:var(--gold);margin:8px 0"></div>
+  <button class="btn secondary" id="reg-again">再报一组</button>
+</div>
+
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if not closed %}
+{% include "register_common.html" %}
+var IND_F = {{ reg.ind_fields | tojson }};
+
+/* R172 第二步：报项管理。身份来自第一步缓存（缺失即回跳）；
+   进入页面自动查询现有报名——有则载入（管理态），无则全新新增。 */
+(function () {
+  var IDENT = readIdent();
+  if (!IDENT.name || !IDENT.phone) { location.replace('/competitions/' + CID + '/register'); return; }
+
+  document.getElementById('ident-text').innerHTML =
+    '当前选手：<b>' + esc(IDENT.name) + '</b>' +
+    (IDENT.gender && IND_F.gender !== 'hidden' ? ' · ' + esc(IDENT.gender) : '') +
+    ' · ' + esc(IDENT.phone) +
+    (IDENT.unit && IND_F.unit !== 'hidden' ? ' · ' + esc(IDENT.unit) : '');
+
+  /* 成员行（个人模式单行）：只承载第二步——项目/队伍/舞伴；身份在第一步 */
+  function addMember() {
+    var d = el('div', 'card member-row');
+    /* R159 队列舞：队伍名称 + 队员名单（勾选集体项目时显示） */
+    d.innerHTML =
+      '<div class="team-box" style="display:none;border:1px dashed var(--line-strong,#ccc);border-radius:10px;padding:8px 10px;margin:8px 0">' +
+      '<label class="muted">队员名单 * <span class="muted">（每行一位舞者姓名，按上场顺序填写；用于成绩公示与荣誉证书）</span></label>' +
+      '<textarea class="m-team" rows="4" placeholder="队员一\n队员二\n队员三…"></textarea>' +
+      '</div>' +
+      '<div class="exist-banner muted" style="display:none"></div>' +
+      '<div class="pform-hint muted" style="display:none"></div><label class="muted">报名项目 *</label>';
+    var pstore = {};
+    var loadedKey = '';
+    /* 两态交互：进入页面即查询现有报名——有则载入（管理态），无则全新新增 */
+    var loadExisting = function () {
+      var key = IDENT.name + '|' + IDENT.phone;
+      if (loadedKey === key) return;
+      loadedKey = key;
+      api('GET', '/api/public/events/' + CID + '/my-registrations?name=' + encodeURIComponent(IDENT.name) +
+          '&phone=' + encodeURIComponent(IDENT.phone)).then(function (d0) {
+        var banner = d.querySelector('.exist-banner');
+        if (!d0.found) {
+          if (banner) { banner.textContent = '未找到现有报名——提交后将创建新报名。'; banner.style.display = ''; }
+          return;
+        }
+        /* 载入：按项目勾选 + 舞伴预填（值先进 store，再点击选中使 paint 带出） */
+        d0.entries.forEach(function (e0) {
+          d._partners[e0.project] = e0.partner;
+          window.PP_STATUS = window.PP_STATUS || {};
+          window.PP_STATUS[e0.project] = e0.status_label;
+        });
+        d0.entries.forEach(function (e0) {
+          var it = d.querySelector('.proj-item[data-code="' + e0.project + '"]');
+          if (it && !it.classList.contains('on')) it.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+        });
+        if (banner) { banner.textContent = '已载入现有报名 ' + d0.entries.length +
+          ' 项——可直接增删项目或修改舞伴后重新提交；取消勾选的项目将自动放弃。'; banner.style.display = ''; }
+        document.getElementById('reg-submit').textContent = '更新我的报名';
+      });
+    };
+    var picker = projPicker(d._picked = [], function (picked) {
+      var pforms = {};
+      PROJECTS.forEach(function (p) { pforms[p.code] = p.pform; });
+      var hasGroup = picked.some(function (c) { return pforms[c] === 'group'; });
+      var hint = d.querySelector('.pform-hint');
+      if (hint) {
+        hint.style.display = hasGroup ? '' : 'none';
+        hint.textContent = hasGroup ? '已勾选集体/队列舞项目——以队伍为单位报名，按评分计名次，全队均可获荣誉证书。' : '';
+      }
+      var box = d.querySelector('.team-box');
+      if (box) box.style.display = hasGroup ? '' : 'none';
+    }, pstore);
+    d.appendChild(picker);
+    d._partners = pstore;
+    var more = el('details', 'member-more');
+    more.innerHTML = '<summary>补充信息（选填：身份 / 舞伴单位 / 舞伴身份）</summary>' +
+      '<div class="reg-grid">' +
+      '<div><label>身份</label><input class="m-role" placeholder="如：新生 / 老生"></div>' +
+      '<div><label>舞伴单位</label><input class="m-punit" placeholder="选填"></div>' +
+      '<div><label>舞伴身份</label><input class="m-prole" placeholder="如：新生"></div>' +
+      '</div>';
+    d.appendChild(more);
+    document.getElementById('members').appendChild(d);
+    loadExisting();
+  }
+  addMember();
+
+  /* 提交：身份取自缓存（第一步已校验），本页只管项目与舞伴 */
+  document.getElementById('reg-submit').onclick = async function () {
+    var btn = this, msg = document.getElementById('reg-msg');
+    msg.textContent = '';
+    var row = document.querySelector('.member-row');
+    var okForm = true;
+    var missPartnerNames = [];
+    var projs = Array.prototype.map.call(
+      row.querySelectorAll('.proj-item.on'), function (i0) { return i0.dataset.code; });
+    if (!projs.length) okForm = false;
+    if (IND_F.gender === 'required' && !IDENT.gender) {
+      msg.textContent = '缺少性别——请回到第一步补全后继续。';
+      msg.className = 'err';
+      return;
+    }
+    if (IND_F.unit === 'required' && !IDENT.unit) {
+      msg.textContent = '缺少单位——请回到第一步补全后继续。';
+      msg.className = 'err';
+      return;
+    }
+    var partnersMap = {}, firstPartner = '';
+    row.querySelectorAll('.proj-item.on .pp-partner input').forEach(function (i) {
+      var c = i.dataset.code, v = i.value.trim();
+      var p0 = PROJECTS.filter(function (p) { return p.code === c; })[0];
+      if (!p0 || p0.pform !== 'double') return;
+      if (!v) { okForm = false; missPartnerNames.push(p0.name); }
+      else { partnersMap[c] = v; if (!firstPartner) firstPartner = v; }
+    });
+    if (missPartnerNames.length) {
+      okForm = false;
+      msg.textContent = '以下项目的舞伴未填：' + missPartnerNames.join('、');
+      msg.className = 'err';
+      return;
+    }
+    if (!okForm) {
+      msg.textContent = '请至少选择一个报名项目；勾选的双人项目需按项目填写舞伴（集体项目填队员名单）';
+      msg.className = 'err';
+      return;
+    }
+    btn.disabled = true;
+    try {
+      var r = await api('POST', '/api/public/events/' + CID + '/register', {
+        mode: 'individual',
+        unit: IDENT.unit || '',
+        contact_name: IDENT.name,
+        contact_phone: IDENT.phone,
+        note: document.getElementById('f-note').value.trim(),
+        members: [{ name: IDENT.name,
+          gender: IDENT.gender || '',
+          phone: IDENT.phone,
+          unit: IDENT.unit || '',
+          role: row.querySelector('.m-role').value.trim(),
+          partner: firstPartner,
+          partners: partnersMap,
+          partner_unit: row.querySelector('.m-punit').value.trim(),
+          partner_role: row.querySelector('.m-prole').value.trim(),
+          team_members: (row.querySelector('.m-team').value || '').split(/\n+/)
+            .map(function (x) { return x.trim(); }).filter(Boolean),
+          projects: projs }]
+      });
+      document.getElementById('reg-form-card').style.display = 'none';
+      document.getElementById('reg-done').style.display = '';
+      document.getElementById('done-count').textContent = '共提交 ' + r.count + ' 条报名' +
+        (r.problems && r.problems.length ? '；说明：' + r.problems.join('；') : '');
+      /* R152 跨提交码查重警告：互报/跨单位/已在名单——提交者当场知情，管理员审核时裁决 */
+      var wbox = document.getElementById('done-warnings');
+      wbox.innerHTML = '';
+      wbox.style.display = 'none';
+      if (r.warnings && r.warnings.length) {
+        wbox.style.display = '';
+        wbox.innerHTML = '<b>⚠️ 查重提示</b><ul style="margin:6px 0 0;padding-left:20px">' +
+          r.warnings.map(function (w) { return '<li>' + esc(w) + '——若为重复报名请勿再次提交，由赛事管理员审核确认。</li>'; }).join('') + '</ul>';
+      }
+      document.getElementById('reg-done').scrollIntoView({block: 'start'});
+    } catch (e) { msg.className = 'err'; msg.textContent = e.message; }
+    btn.disabled = false;
+  };
+  document.getElementById('reg-again').onclick = function () { location.reload(); };
+})();
+{% endif %}
+{% endblock %}
