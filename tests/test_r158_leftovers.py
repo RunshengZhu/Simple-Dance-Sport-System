@@ -97,6 +97,23 @@ def test_register_no_unit_warning(env):
     assert not any("无法计入团体总分" in w for w in r2.json()["warnings"])
 
 
+def test_register_unit_hidden_no_warning(env):
+    """R173：单位不收集（hidden）的赛事——未填单位不再提示团体分归属警告。"""
+    cid = req("POST", "/api/events", json={"name": "R173无单位赛", "phone": "13853207962"}, role="admin").json()["id"]
+    req("POST", "/api/events/%d/activate" % cid, json={}, role="admin")
+    req("POST", "/api/events/%d/projects" % cid,
+        json={"name": "无单位单项", "pform": "single", "phone": "13853665600"}, role="admin")
+    req("POST", "/api/events/%d/registrations/settings" % cid,
+        json={"reg_open": True, "reg_modes": ["individual"], "reg_note": "",
+              "reg_unit_code": "", "ind_fields": {"gender": "hidden", "unit": "hidden"}}, role="admin")
+    r = req("POST", "/api/public/events/%d/register" % cid,
+            json={"mode": "individual", "contact_name": "隐单位选手", "contact_phone": "13900000003",
+                  "members": [{"name": "隐单位选手", "projects": ["1"], "phone": "13900000003"}]})
+    assert r.status_code == 200, r.text
+    warnings = r.json()["warnings"]
+    assert not any("单位" in w for w in warnings), warnings
+
+
 def test_team_entries_skips_unitless(env, monkeypatch):
     """R158：双方均无单位的组合不再产生 unit='' 的团体分；主报单位缺失时归搭档单位。"""
     cid = req("POST", "/api/events", json={"name": "R158归属赛", "phone": "13825541694"}, role="admin").json()["id"]

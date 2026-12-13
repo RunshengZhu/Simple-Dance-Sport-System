@@ -186,7 +186,7 @@ var IND_F = {{ reg.ind_fields | tojson }};
       document.getElementById('reg-done').style.display = '';
       document.getElementById('done-count').textContent = '共提交 ' + r.count + ' 条报名' +
         (r.problems && r.problems.length ? '；说明：' + r.problems.join('；') : '');
-      /* R152 跨提交码查重警告：互报/跨单位/已在名单——提交者当场知情，管理员审核时裁决 */
+      /* 查重警告：互报/重名/已在名单——提交者当场知情，管理员审核时裁决（R173 提示口径更新） */
       var wbox = document.getElementById('done-warnings');
       wbox.innerHTML = '';
       wbox.style.display = 'none';

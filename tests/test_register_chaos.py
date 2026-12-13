@@ -327,6 +327,26 @@ def test_same_submit_duplicate_projects(env):
     assert len(rows) == 2, "重复项目应合并为一项目一行: %s" % [x["projects"] for x in rows]
 
 
+# ---------- 10b. 自批不得自报查重警告（一项目一行模型回归） ----------
+
+def test_no_self_dup_warning(env):
+    """一次提交多项目（同名多行）/覆盖再提交：警告里不得出现自我查重
+    （「该选手姓名已有其他报名条目」只应来自跨手机号等真他处报名）。"""
+    cid = env["cid"]
+    r = _submit(cid, "自报案", "13900120001", ["1", "2", "9"])
+    assert r.status_code == 200, r.text
+    w1 = r.json()["warnings"]
+    assert not any("已有其他报名条目" in w for w in w1), w1
+    r2 = _submit(cid, "自报案", "13900120001", ["2", "9", "10"])
+    assert r2.status_code == 200, r2.text
+    w2 = r2.json()["warnings"]
+    assert not any("已有其他报名条目" in w for w in w2), w2
+    # 跨手机号的同名条目 → 真他处报名，应有警告
+    r3 = _submit(cid, "自报案", "13900120002", ["1"])
+    assert r3.status_code == 200, r3.text
+    assert any("已有其他报名条目" in w for w in r3.json()["warnings"]), r3.json()["warnings"]
+
+
 # ---------- 11. 高频交替覆盖（8 轮随机交错集合）不变式 ----------
 
 def test_rapid_alternating_overwrites(env):

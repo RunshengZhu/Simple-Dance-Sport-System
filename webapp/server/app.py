@@ -5473,7 +5473,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
                             ("｜覆盖提交放弃该项目：%s（自动驳回）" % "、".join(dropped), r0["id"]))
             if merged_codes:
                 submit_code = merged_codes[0]
-                problems.append("已覆盖更新此前报名（提交码 %s）" % submit_code)
+                problems.append("已覆盖更新此前报名——本次提交将替换之前的项目与舞伴")
         for proj in projs:
             conn.execute(
                 "INSERT INTO registrations(competition_id, mode, batch_id, unit, contact_name, contact_phone, "
@@ -5512,8 +5512,9 @@ async def api_register_submit(competition_id: int, request: Request = None):
         if has_double and not str(m.get("partner") or "").strip():
             warnings.append("%s 报名了双人项目但未填舞伴姓名——双人项目以男伴背号编入，请补填舞伴" %
                             (str(m.get("name") or "该选手")))
-    # R158 团体分归属提醒：个人报名未填单位 → 该选手名次无法计入团体总分榜（当场知情，管理员可补录）
-    if mode == "individual":
+    # R158 团体分归属提醒：个人报名未填单位 → 该选手名次无法计入团体总分榜（当场知情，管理员可补录）。
+    # R173 单位不收集（ind_fields.unit=hidden）的赛事不提示——单位本就不是该赛事的选手属性。
+    if mode == "individual" and st["ind_fields"]["unit"] != "hidden":
         no_unit = [str(m.get("name") or "").strip() or "（未填姓名）" for m in members
                    if not str(m.get("unit") or "").strip()]
         if no_unit:
@@ -6020,19 +6021,27 @@ def _reg_conflicts(conn, competition_id):
                      "同一搭档组合重复报名（与 %s）" % "、".join("#%d %s" % (b["id"], b["submit_code"] or "?") for b in overlap),
                      rel)
     # 同名多报 + 单位冲突
+    # R173 同名但不同身份（模式/联系手机）才构成「多报」——一项目一行模型下同一次
+    # 提交天然多行（姓名+手机号=同一选手），自报 dup_person 会让每次提交恒带警告。
+    def _ident(r0):
+        return (r0.get("mode") or "", (r0.get("contact_phone") or "").strip())
     for name, lst in by_person.items():
-        if len(lst) > 1:
+        if len({_ident(b) for b in lst}) > 1:
             for a in lst:
-                others = [b for b in lst if b["id"] != a["id"]]
+                others = [b for b in lst if b["id"] != a["id"] and _ident(b) != _ident(a)]
+                if not others:
+                    continue
                 flag(a["id"], "dup_person",
-                     "同名选手有多条报名（%s）" % "、".join("#%d(%s)" % (b["id"], b["unit"] or b["unit_self"] or "个人") for b in others[:3]),
+                     "同名选手有多条报名（%s）" % "、".join(
+                         "#%d(%s)" % (b["id"], (b.get("contact_phone") or "").strip()[-4:] or b["unit"] or b["unit_self"] or "?")
+                         for b in others[:3]),
                      [b["id"] for b in others])
-            units = {b["_unit"] for b in lst if b["_unit"]}
-            if len(units) > 1:
-                for a in lst:
-                    flag(a["id"], "unit_conflict",
-                         "同一选手被报在不同单位：%s（编入以最早条目为准）" % "、".join(sorted(units)),
-                         [b["id"] for b in lst if b["id"] != a["id"]])
+        units = {b["_unit"] for b in lst if b["_unit"]}
+        if len(units) > 1:
+            for a in lst:
+                flag(a["id"], "unit_conflict",
+                     "同一选手被报在不同单位：%s（编入以最早条目为准）" % "、".join(sorted(units)),
+                     [b["id"] for b in lst if b["id"] != a["id"]])
     # 已在名单
     for r in rows:
         if r["status"] == "imported":
