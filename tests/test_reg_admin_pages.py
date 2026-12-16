@@ -152,6 +152,40 @@ def test_partner_gender_completion(env):
     assert row["partner_gender"] == "男", row
 
 
+def test_edit_syncs_across_same_athlete(env):
+    """R173i 编辑同步：同选手多条目——本人字段全同步；舞伴字段只同步同舞伴条目。"""
+    cid = env["cid"]
+    req("POST", "/api/events/%d/registrations/settings" % cid,
+        json={"reg_open": True, "reg_modes": ["individual"], "reg_note": "", "reg_unit_code": "",
+              "ind_fields": {"gender": "hidden", "unit": "hidden"}}, role="admin")
+    req("POST", "/api/events/%d/projects" % cid,
+        json={"name": "单人同步R173i", "pform": "single", "phone": "13807770003"}, role="admin")
+    _submit_reg(cid, "同步员", "13900770004", "同步伴", ["1", "2"])
+    conn = db_module.get_db()
+    rows = {r["projects"]: r["id"] for r in db_module.rows(conn.execute(
+        "SELECT id, projects FROM registrations WHERE name='同步员'"))}
+    assert set(rows) == {"1", "2"}, rows
+    # 编辑双人行（项目1）的性别与舞伴性别
+    r = req("POST", "/api/events/%d/registrations/%d/update" % (cid, rows["1"]),
+            json={"gender": "男", "unit_self": "同步大学", "partner_gender": "女"}, role="admin")
+    assert r.status_code == 200, r.text
+    assert r.json()["synced"] == 2, r.json()
+    rs = {x["projects"]: x for x in db_module.rows(conn.execute(
+        "SELECT projects, gender, unit_self, partner, partner_gender FROM registrations WHERE name='同步员'"))}
+    # 本人字段同步到全部条目
+    assert rs["2"]["gender"] == "男" and rs["2"]["unit_self"] == "同步大学", rs
+    # 舞伴性别不同步到不同舞伴（单人行无舞伴）
+    assert rs["2"]["partner_gender"] == "", rs
+    assert rs["1"]["partner_gender"] == "女", rs
+
+
+def _submit_reg(cid, name, phone, partner, projects):
+    r = req("POST", "/api/public/events/%d/register" % cid, json={
+        "mode": "individual", "contact_name": name, "contact_phone": phone,
+        "members": [{"name": name, "phone": phone, "partner": partner, "projects": projects}]})
+    assert r.status_code == 200, r.text
+
+
 def test_overview_reg_counts(env):
     """R173d 总览报名计数与实际报名一致（不再错用正式名单表）。"""
     cid = env["cid"]

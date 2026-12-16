@@ -6266,30 +6266,59 @@ async def api_registration_update(competition_id: int, reg_id: int, request: Req
         (competition_id, reg_id)).fetchone())
     if not row:
         raise HTTPException(status_code=404, detail="报名条目不存在")
-    sets, vals, labels = [], [], []
+    # R173i 同步口径：一项目一行模型下同一选手有多条目——
+    # - 本人字段（性别/单位/身份）同步到该选手全部条目（individual=同手机号；unit=同单位）；
+    # - 舞伴字段（舞伴性别/舞伴单位/舞伴身份）只同步到「同舞伴」的条目（舞伴按项目可能不同）
+    src = db.rowdict(conn.execute(
+        "SELECT mode, name, contact_phone, unit, partner FROM registrations WHERE competition_id=? AND id=?",
+        (competition_id, reg_id)).fetchone())
+    person_sets, person_vals = [], []   # 本人字段 → 同步全部条目
+    partner_sets, partner_vals = [], []  # 舞伴字段 → 仅同步同舞伴条目
+    labels = []
     if "gender" in body:
         v = str(body["gender"] or "").strip()
         if v not in ("男", "女", ""):
             raise HTTPException(status_code=400, detail="性别须为 男/女")
-        sets.append("gender=?"); vals.append(v); labels.append("性别=%s" % (v or "未填"))
+        person_sets.append("gender=?"); person_vals.append(v); labels.append("性别=%s" % (v or "未填"))
+    if "unit_self" in body:
+        v = str(body["unit_self"] or "").strip()[:20]
+        person_sets.append("unit_self=?"); person_vals.append(v); labels.append("单位=%s" % (v or "清空"))
+    if "role" in body:
+        v = str(body["role"] or "").strip()[:20]
+        person_sets.append("role=?"); person_vals.append(v); labels.append("身份=%s" % (v or "清空"))
     if "partner_gender" in body:
         v = str(body["partner_gender"] or "").strip()
         if v not in ("男", "女", ""):
             raise HTTPException(status_code=400, detail="舞伴性别须为 男/女")
-        sets.append("partner_gender=?"); vals.append(v); labels.append("舞伴性别=%s" % (v or "未填"))
-    for k, label in (("unit_self", "单位"), ("role", "身份"),
-                     ("partner_unit", "舞伴单位"), ("partner_role", "舞伴身份")):
-        if k in body:
-            sets.append(k + "=?"); vals.append(str(body[k] or "").strip()[:20])
-            labels.append("%s=%s" % (label, str(body[k] or "").strip() or "清空"))
-    if not sets:
+        partner_sets.append("partner_gender=?"); partner_vals.append(v); labels.append("舞伴性别=%s" % (v or "未填"))
+    if "partner_unit" in body:
+        v = str(body["partner_unit"] or "").strip()[:20]
+        partner_sets.append("partner_unit=?"); partner_vals.append(v); labels.append("舞伴单位=%s" % (v or "清空"))
+    if "partner_role" in body:
+        v = str(body["partner_role"] or "").strip()[:20]
+        partner_sets.append("partner_role=?"); partner_vals.append(v); labels.append("舞伴身份=%s" % (v or "清空"))
+    if not person_sets and not partner_sets:
         raise HTTPException(status_code=400, detail="没有要修改的字段")
-    vals.extend([competition_id, reg_id])
-    conn.execute("UPDATE registrations SET " + ",".join(sets) + " WHERE competition_id=? AND id=?", vals)
+    if src["mode"] == "unit":
+        cond0 = "competition_id=? AND mode='unit' AND name=? AND unit=?"
+        cvals = [competition_id, src["name"], src["unit"] or ""]
+    else:
+        cond0 = "competition_id=? AND mode='individual' AND name=? AND COALESCE(contact_phone,'')=?"
+        cvals = [competition_id, src["name"], src["contact_phone"] or ""]
+    synced = 0
+    if person_sets:
+        conn.execute("UPDATE registrations SET " + ",".join(person_sets) + " WHERE " + cond0,
+                     person_vals + cvals)
+        synced = conn.execute("SELECT changes()").fetchone()[0]
+    if partner_sets:
+        conn.execute("UPDATE registrations SET " + ",".join(partner_sets) +
+                     " WHERE " + cond0 + " AND COALESCE(partner,'')=?",
+                     partner_vals + cvals + [src["partner"] or ""])
+        synced = max(synced, conn.execute("SELECT changes()").fetchone()[0])
     conn.commit()
     _audit(_actor_name(s), "reg_edit", "comp:{0}:reg:{1}".format(competition_id, reg_id),
-           "{0}（#{1}）：{2}".format(row["name"], reg_id, "；".join(labels)), _client_ip(request))
-    return {"ok": True, "updated": len(sets)}
+           "{0}（#{1}）：{2}｜同步条目 {3} 条".format(row["name"], reg_id, "；".join(labels), synced), _client_ip(request))
+    return {"ok": True, "updated": len(person_sets) + len(partner_sets), "synced": synced}
 
 
 @app.post("/api/events/{competition_id}/registrations/review")
