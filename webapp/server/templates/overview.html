@@ -12,8 +12,8 @@
 {% if not setup_done and phase in ("筹备中", "待开赛") %}
 <div class="card" style="border-color:var(--gold)">
   <b>筹备尚未完成</b>
-  <p class="muted" style="margin:6px 0 0">按上方步骤 ①–⑥ 逐项准备：赛事信息 → 设项与报名 → 参赛名单 → 赛程编排 → 工作人员与裁判 → 荣誉证书设计。
-    <a href="/events/{{ comp.id }}/registrations">去 ② 设项与报名 →</a></p>
+  <p class="muted" style="margin:6px 0 0">按上方步骤 ①–⑧ 逐项准备：赛事信息 → 设项 → 报名 → 报名审核 → 参赛名单 → 赛程编排 → 工作人员与裁判 → 荣誉证书设计。
+    <a href="/events/{{ comp.id }}/registrations/setup">去 ② 设项 →</a></p>
   <button class="btn small secondary" id="setup-done-btn" type="button"
           title="全部就绪后点此，页面不再显示本提醒">标记筹备完成（不再提醒）</button>
 </div>
@@ -32,7 +32,9 @@
       {% endfor %}
     </ul>
     <div class="ov-stats">
-      <div class="ov-stat"><b>{{ stats.competitors }}</b><span>报项条目</span></div>
+      <div class="ov-stat"><b>{{ stats.reg_total }}</b><span>报名条目</span></div>
+      <div class="ov-stat"><b>{{ stats.reg_pending }}</b><span>报名待审</span></div>
+      <div class="ov-stat"><b>{{ stats.competitors }}</b><span>正式名单</span></div>
       <div class="ov-stat"><b>{{ stats.judges }}</b><span>裁判</span></div>
       <div class="ov-stat"><b>{{ stats.units }}</b><span>参赛单位</span></div>
       <div class="ov-stat"><b>{{ stats.events }}</b><span>场次</span></div>

@@ -1,0 +1,33 @@
+{# R173d 报名管理三子页（设项/报名/审核）共享脚本：数据加载、状态标签、审核动作 #}
+var CID = {{ comp.id }};
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+  return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
+var DATA = null;
+var REG_BUSY = false;
+
+async function loadRegData() {
+  DATA = await api('GET', '/api/events/' + CID + '/registrations');
+  window.PNAMES = DATA.pnames || {};
+  return DATA;
+}
+function projName(code) { return (window.PNAMES && window.PNAMES[code]) || code; }
+
+var ST_TAG = {pending: '<span class="tag warn">待审核</span>', approved: '<span class="tag ok">已通过</span>',
+              rejected: '<span class="tag gray">未通过</span>', imported: '<span class="tag acc">已编入</span>'};
+/* R152 冲突徽章口径：重复搭档 / 同名多报 / 单位冲突 / 已在名单 */
+var CONFLICT_TAG = {
+  dup_pair: '<span class="tag warn" title="同一搭档组合在他处重复报名（选手与舞伴互报）">🔁 重复搭档</span>',
+  dup_person: '<span class="tag warn" title="同一选手姓名有多条报名">🔁 同名多报</span>',
+  unit_conflict: '<span class="tag acc" title="同一选手被报在不同单位——一人只能属于一个单位">⚠️ 单位冲突</span>',
+  imported_conflict: '<span class="tag gray" title="选手同项目已在正式名单中">已在名单</span>'
+};
+
+/* 审核动作（通过/驳回）：驳回需填原因（选手可见）。成功后整页刷新——子页轻量，重载最可靠 */
+async function review(ids, action) {
+  if (REG_BUSY || !ids.length) return;
+  if (action === 'reject' && !confirm('驳回选中的 ' + ids.length + ' 条报名？选手会看到驳回原因。')) return;
+  var note = action === 'reject' ? (prompt('驳回原因（选手可见）') || '') : '';
+  REG_BUSY = true;
+  try { await api('POST', '/api/events/' + CID + '/registrations/review', {ids: ids, action: action, review_note: note}); location.reload(); }
+  catch (e) { REG_BUSY = false; toast(e.message, 'err'); }
+}

@@ -1,0 +1,253 @@
+{% extends "base.html" %}
+{% from "_comp_bar.html" import bar with context %}
+{% from "_reg_admin_head.html" import head %}
+{% block cid %}{{ comp.id }}{% endblock %}
+{% block bodyclass %}body-wide{% endblock %}
+{% block bodyattrs %}data-ai="1"{% endblock %}
+{% block title %}设项 · {{ comp.name }}{% endblock %}
+{% block nav %}{% endblock %}
+{% block content %}
+{{ bar(comp, 'registrations') }}
+{{ head(comp, tab, '项目编号自动按自然数分配') }}
+
+<div class="card" id="proj-card">
+  <p class="muted" style="margin:0 0 8px">推荐用「批量生成」：<b>组别 × 项目模板</b> 一次生成整批项目（每个项目自动带上类别/舞种/参赛形式，报名者据此搜索过滤）。也可在下方单个添加。设好后到「报名」子页开放报名，选手在报名页按 tag 筛选勾选。</p>
+  <div id="proj-list" style="margin:6px 0">加载中…</div>
+
+  <details class="card pj-batch" open>
+    <summary><b>⚡ 批量生成</b> <span class="muted">组别 × 项目模板</span></summary>
+    <div class="reg-grid">
+      <div><label>组别（每行一个，作为项目类别）</label>
+        <textarea id="pj-groups" rows="3" placeholder="新人组&#10;标准组">新人组
+标准组</textarea></div>
+      <div><label>项目模板（每行一条：名称（含 {组别}） | 舞种(逗号) | 形式(单人/双人/集体)）</label>
+        <textarea id="pj-tpl" rows="3" placeholder="{组别}华尔兹单项 | 华尔兹 | 双人">{组别}华尔兹单项 | 华尔兹 | 双人
+{组别}恰恰单项 | 恰恰 | 双人
+{组别}团体舞 | 团体舞 | 集体</textarea></div>
+    </div>
+    <p>
+      <button class="btn small secondary" id="pj-batch-preview">预览</button>
+      <button class="btn small" id="pj-batch-apply">生成全部项目</button>
+      <span id="pj-batch-msg" class="muted"></span>
+    </p>
+    <div id="pj-batch-out" class="muted" style="max-height:220px;overflow:auto"></div>
+  </details>
+
+  <details class="pj-single">
+    <summary><b>＋ 单个添加</b>（少量补项时用）</summary>
+    <div class="reg-grid">
+      <div><label>项目名称 *</label><input id="pj-name" placeholder="如：新生平四单项"></div>
+      <div><label>类别</label><input id="pj-category" list="pj-cat-list" placeholder="新人组 / 标准组 / 高校组…">
+        <datalist id="pj-cat-list"><option>新人组</option><option>标准组</option><option>高校组</option><option>专业组</option></datalist></div>
+      <div><label>参赛形式 *</label>
+        <div class="pform-seg" id="pj-pform">
+          <button type="button" data-v="single">单人</button>
+          <button type="button" data-v="double" class="on">双人</button>
+          <button type="button" data-v="group">集体</button>
+        </div></div>
+    </div>
+    <div style="margin:6px 0"><label>舞种（点选，可多个；未选按项目名自动推断）</label><div id="pj-dances" class="dance-chips"></div></div>
+    <div class="reg-grid">
+      <div style="grid-column:1/-1"><label>报名者可见的说明（选填）</label><input id="pj-note" placeholder="如：仅限在校新生，报到需出示学生证"></div>
+      <div><button class="btn small" id="pj-add">添加项目</button></div>
+    </div>
+  </details>
+</div>
+{% endblock %}
+{% block scripts %}
+{% include "_reg_admin_common.html" %}
+/* R153 项目画像：舞种/类别/集体/说明——报名页 list 展示、搜索与 tag 过滤的数据基础 */
+var DANCE_PRESET = ["华尔兹", "探戈", "狐步", "快步", "维也纳华尔兹",
+                    "伦巴", "恰恰", "桑巴", "斗牛", "牛仔",
+                    "平四", "慢三", "快三", "慢四", "吉特巴", "团体舞", "队列舞"];
+function danceChips(box, selected) {
+  box.innerHTML = '';
+  DANCE_PRESET.forEach(function (d0) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'proj-chip' + (selected.indexOf(d0) > -1 ? ' on' : '');
+    b.textContent = d0;
+    b.onclick = function () { b.classList.toggle('on'); };
+    box.appendChild(b);
+  });
+  return box;
+}
+function danceChipsPicked(box) {
+  return Array.prototype.map.call(box.querySelectorAll('.proj-chip.on'), function (b) { return b.textContent; });
+}
+/* R154 参赛形式 segmented（单人/双人/集体，必填） */
+function pformSegValue(seg) {
+  var on = seg.querySelector('.on');
+  return on ? on.dataset.v : '';
+}
+function pformSegSet(seg, v) {
+  seg.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === v); });
+}
+var PFORM_LABEL = {single: '单人', double: '双人', group: '集体'};
+
+function pjFormBody() {
+  return {name: document.getElementById('pj-name').value.trim(),
+          category: document.getElementById('pj-category').value.trim(),
+          pform: pformSegValue(document.getElementById('pj-pform')),
+          note: document.getElementById('pj-note').value.trim(),
+          dances: danceChipsPicked(document.getElementById('pj-dances'))};
+}
+document.getElementById('pj-pform').addEventListener('click', function (e) {
+  var b = e.target.closest('button[data-v]');
+  if (b) pformSegSet(this, b.dataset.v);
+});
+
+function renderProjects() {
+  var box = document.getElementById('proj-list');
+  var html = '<table><tr><th>编号</th><th>项目</th><th>画像（舞种 / 类别 / 说明）</th><th>报名数</th><th></th></tr>';
+  DATA.projects.forEach(function (p0) {
+    var n = DATA.stats[p0.code] || 0;
+    var dances = p0.dances || [];
+    var formTag = p0.pform
+      ? '<span class="tag ' + (p0.pform === 'group' ? 'acc' : '') + '">' + (PFORM_LABEL[p0.pform] || p0.pform) + '</span>'
+      : '<span class="tag warn">形式未设</span>';
+    html += '<tr data-prow="' + esc(p0.code) + '">' +
+      '<td><b>' + esc(p0.code) + '</b></td>' +
+      '<td>' + esc(p0.name) + '</td>' +
+      '<td class="muted pj-desc">' +
+        formTag +
+        (dances.length ? '舞种：' + esc(dances.join('、')) : '<span class="tag warn">舞种未标注</span>') +
+        (p0.category ? ' · <span class="tag">' + esc(p0.category) + '</span>' : ' · <span class="tag gray">类别未设</span>') +
+        (p0.note ? '<br><small>' + esc(p0.note) + '</small>' : '') + '</td>' +
+      '<td><span class="cnt-cell">' + n + '</span></td>' +
+      '<td><span style="display:flex;gap:4px">' +
+        '<button class="btn tiny secondary" data-pedit="' + esc(p0.code) + '">编辑</button>' +
+        '<button class="btn tiny danger" data-pcode="' + esc(p0.code) + '">删除</button></span></td></tr>';
+  });
+  html += '</table>';
+  if (!DATA.projects.length) html = '<div class="muted">尚未设项——添加第一个项目（填好舞种与类别，报名者才能按 tag 过滤）。</div>';
+  box.innerHTML = html;
+  var dl = document.getElementById('pj-cat-list');
+  DATA.projects.forEach(function (p0) {
+    if (p0.category) {
+      var o = document.createElement('option');
+      o.value = p0.category;
+      dl.appendChild(o);
+    }
+  });
+  box.querySelectorAll('button[data-pcode]').forEach(function (b) {
+    b.onclick = async function () {
+      if (!confirm('删除项目 ' + b.dataset.pcode + '？')) return;
+      try { await api('DELETE', '/api/events/' + CID + '/projects/' + encodeURIComponent(b.dataset.pcode)); location.reload(); }
+      catch (e) { toast(e.message, 'err'); }
+    };
+  });
+  box.querySelectorAll('button[data-pedit]').forEach(function (b) {
+    b.onclick = function () { pjInlineEdit(b.dataset.pedit); };
+  });
+}
+
+/* 内联编辑：行内展开画像表单，保存走 PUT */
+function pjInlineEdit(code) {
+  var p0 = DATA.projects.filter(function (x) { return x.code === code; })[0];
+  if (!p0) return;
+  var row = document.querySelector('tr[data-prow="' + code.replace(/"/g, '\\"') + '"]');
+  if (!row) return;
+  row.innerHTML = '<td><b>' + esc(code) + '</b></td><td colspan="4">' +
+    '<div class="reg-grid">' +
+    '<div><label>项目名称</label><input id="pe-name" value="' + esc(p0.name) + '"></div>' +
+    '<div><label>类别</label><input id="pe-category" value="' + esc(p0.category || '') + '" list="pj-cat-list"></div>' +
+    '<div><label>参赛形式 *</label><div class="pform-seg" id="pe-pform">' +
+      ['single', 'double', 'group'].map(function (v) {
+        return '<button type="button" data-v="' + v + '" class="' + (p0.pform === v ? 'on' : '') + '">' + (PFORM_LABEL[v]) + '</button>';
+      }).join('') + '</div></div>' +
+    '</div>' +
+    '<div style="margin:6px 0"><label>舞种</label><div id="pe-dances" class="dance-chips"></div></div>' +
+    '<div style="margin:6px 0"><label>说明</label><input id="pe-note" value="' + esc(p0.note || '') + '"></div>' +
+    '<span style="display:flex;gap:6px">' +
+    '<button class="btn tiny" id="pe-save">保存</button>' +
+    '<button class="btn tiny secondary" id="pe-cancel">取消</button></span></td>';
+  row.querySelector('#pe-pform').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-v]');
+    if (b) pformSegSet(this, b.dataset.v);
+  });
+  danceChips(row.querySelector('#pe-dances'), p0.dances || []);
+  row.querySelector('#pe-cancel').onclick = location.reload;
+  row.querySelector('#pe-save').onclick = async function () {
+    try {
+      await api('PUT', '/api/events/' + CID + '/projects/' + encodeURIComponent(code), {
+        name: row.querySelector('#pe-name').value.trim(),
+        category: row.querySelector('#pe-category').value.trim(),
+        pform: pformSegValue(row.querySelector('#pe-pform')),
+        note: row.querySelector('#pe-note').value.trim(),
+        dances: danceChipsPicked(row.querySelector('#pe-dances'))
+      });
+      toast('已保存项目画像', 'ok');
+      location.reload();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+}
+document.getElementById('pj-add').onclick = async function () {
+  var body = pjFormBody();
+  if (!body.name) { toast('请填写项目名称', 'err'); return; }
+  if (REG_BUSY) return;
+  REG_BUSY = true;
+  try {
+    if (!body.pform) { toast('请选择参赛形式（单人/双人/集体）', 'err'); REG_BUSY = false; return; }
+    await api('POST', '/api/events/' + CID + '/projects', body);
+    toast('已添加项目（' + (body.dances.length ? '舞种 ' + body.dances.join('、') : '舞种按名称推断') + '）', 'ok');
+    location.reload();
+  } catch (e) { toast(e.message, 'err'); }
+  finally { REG_BUSY = false; }
+};
+
+/* R154 批量生成：预览 + 应用 */
+function pjBatchParse() {
+  var groups = document.getElementById('pj-groups').value.split(/\n+/)
+    .map(function (x) { return x.trim(); }).filter(Boolean);
+  var templates = document.getElementById('pj-tpl').value.split(/\n+/)
+    .map(function (x) { return x.trim(); }).filter(function (x) { return x && !x.startsWith('＃') && !x.startsWith('#'); })
+    .map(function (line) {
+      var parts = line.split('|').map(function (x) { return x.trim(); });
+      return {name_tpl: parts[0] || '', dances: (parts[1] || '').split(/[，,、]/).map(function (x) { return x.trim(); }).filter(Boolean),
+              pform: ({'单人': 'single', '双人': 'double', '集体': 'group'})[parts[2]] || parts[2] || '',
+              note: parts[3] || ''};
+    });
+  return {groups: groups, templates: templates};
+}
+function pjBatchPreview() {
+  var b = pjBatchParse();
+  var out = document.getElementById('pj-batch-out');
+  try {
+    if (!b.groups.length) { out.textContent = '请填写组别'; return; }
+    var lines = ['将生成 ' + b.groups.length + ' × ' + b.templates.length + ' = ' +
+                 (b.groups.length * b.templates.length) + ' 个项目：'];
+    var have = {};
+    DATA.projects.forEach(function (p0) { have[p0.name] = true; });
+    b.groups.forEach(function (g) {
+      b.templates.forEach(function (tpl) {
+        var name = tpl.name_tpl.replace('{组别}', g);
+        lines.push('· ' + name + '（类别 ' + g + ' · ' + (PFORM_LABEL[tpl.pform] || tpl.pform || '形式?') +
+                   (tpl.dances.length ? ' · ' + tpl.dances.join('、') : '') + '）' +
+                   (have[name] ? ' ⚠️ 同名已存在（将跳过）' : ''));
+      });
+    });
+    out.innerHTML = lines.map(function (x) { return '<div>' + esc(x) + '</div>'; }).join('');
+  } catch (e) { out.textContent = e.message; }
+}
+document.getElementById('pj-batch-preview').onclick = pjBatchPreview;
+document.getElementById('pj-batch-apply').onclick = async function () {
+  var body = pjBatchParse();
+  if (REG_BUSY) return;
+  REG_BUSY = true;
+  var btn = this; btn.disabled = true;
+  try {
+    var r = await api('POST', '/api/events/' + CID + '/projects/batch', body);
+    document.getElementById('pj-batch-msg').textContent =
+      '已生成 ' + r.created_n + ' 个项目' + (r.skipped_n ? '，跳过同名 ' + r.skipped_n + ' 个' : '');
+    toast('批量生成完成：' + r.created_n + ' 个项目', 'ok');
+    loadRegData().then(renderProjects);
+  } catch (e) { toast(e.message, 'err'); }
+  finally { REG_BUSY = false; btn.disabled = false; }
+};
+
+danceChips(document.getElementById('pj-dances'), []);
+loadRegData().then(renderProjects).catch(function (e) {
+  document.getElementById('proj-list').innerHTML = '<div class="card err">' + esc(e.message) + '</div>';
+});
+{% endblock %}

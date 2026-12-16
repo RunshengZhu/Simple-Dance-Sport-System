@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% from "_comp_bar.html" import bar with context %}
+{% from "_reg_admin_head.html" import head %}
+{% block cid %}{{ comp.id }}{% endblock %}
+{% block bodyclass %}body-wide{% endblock %}
+{% block bodyattrs %}data-ai="1"{% endblock %}
+{% block title %}报名审核 · {{ comp.name }}{% endblock %}
+{% block nav %}{% endblock %}
+{% block content %}
+{{ bar(comp, 'registrations') }}
+{{ head(comp, tab, '按项目查看全部报名名单') }}
+
+<div class="card" id="rv-summary">
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <b>审核总览</b>
+    <span id="rv-chips" class="muted">加载中…</span>
+    <span style="margin-left:auto;display:flex;gap:10px;align-items:center">
+      <label class="switch-line"><input type="checkbox" id="rv-only-pend"> 只看待审核</label>
+      <label class="switch-line"><input type="checkbox" id="rv-hide-rejected"> 隐藏未通过</label>
+    </span>
+  </div>
+  <p class="muted" style="margin:6px 0 0">按项目分组列出全部项目的报名名单；待审核排前，可逐条通过/驳回，也可整项一键通过。冲突条目带徽章，点「关联」展开同名/同搭档条目对比。</p>
+</div>
+
+<div id="rv-projects"><div class="card muted">加载中…</div></div>
+{% endblock %}
+{% block scripts %}
+{% include "_reg_admin_common.html" %}
+
+function rowSortKey(r) {
+  return {pending: 0, approved: 1, imported: 2, rejected: 3}[r.status];
+}
+function fmtTeam(r) {
+  try {
+    var tm = JSON.parse(r.team_members || '[]');
+    return (tm && tm.length) ? tm.join('、') : '';
+  } catch (e) { return ''; }
+}
+function renderReview() {
+  var onlyPend = document.getElementById('rv-only-pend').checked;
+  var hideRej = document.getElementById('rv-hide-rejected').checked;
+  var rows = DATA.rows;
+  var nPend = rows.filter(function (r) { return r.status === 'pending'; }).length;
+  var nOk = rows.filter(function (r) { return r.status === 'approved'; }).length;
+  var nIn = rows.filter(function (r) { return r.status === 'imported'; }).length;
+  var nRej = rows.filter(function (r) { return r.status === 'rejected'; }).length;
+  var conflictN = Object.keys(DATA.conflicts || {}).length;
+  document.getElementById('rv-chips').innerHTML =
+    '<span class="tag warn">待审核 ' + nPend + '</span> ' +
+    '<span class="tag ok">已通过 ' + nOk + '</span> ' +
+    '<span class="tag acc">已编入 ' + nIn + '</span> ' +
+    '<span class="tag gray">未通过 ' + nRej + '</span>' +
+    (conflictN ? ' <span class="tag warn">⚠️ 冲突条目 ' + conflictN + '</span>' : '');
+
+  var wrap = document.getElementById('rv-projects');
+  var html = '';
+  var emptyProjs = [];
+  DATA.projects.forEach(function (p0) {
+    var formTag = p0.pform === 'group' ? '<span class="tag acc">集体</span>'
+      : p0.pform === 'single' ? '<span class="tag">单人</span>'
+      : p0.pform === 'double' ? '<span class="tag">双人</span>' : '';
+    var rs = rows.filter(function (r) { return (r.projects || '').split(',').indexOf(p0.code) > -1; });
+    if (onlyPend) rs = rs.filter(function (r) { return r.status === 'pending'; });
+    if (hideRej) rs = rs.filter(function (r) { return r.status !== 'rejected'; });
+    if (!rs.length) {
+      if (!rows.some(function (r) { return (r.projects || '').split(',').indexOf(p0.code) > -1; })) emptyProjs.push(esc(p0.name));
+      return;
+    }
+    rs.sort(function (a, b) { return rowSortKey(a) - rowSortKey(b) || a.id - b.id; });
+    var pend = rs.filter(function (r) { return r.status === 'pending'; });
+    var pendIds = pend.map(function (r) { return r.id; });
+    html += '<div class="card rv-sec" data-pcode="' + esc(p0.code) + '">' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">' +
+        '<b>' + esc(p0.code) + ' · ' + esc(p0.name) + '</b>' + formTag +
+        ((p0.dances || []).length ? '<span class="muted">舞种 ' + esc(p0.dances.join('、')) + '</span>' : '') +
+        '<span class="tag gray">报名 ' + rs.length + '</span>' +
+        (pend.length ? '<span class="tag warn">待审 ' + pend.length + '</span>' : '<span class="tag ok">无待审</span>') +
+        '<span style="margin-left:auto">' +
+          (pendIds.length ? '<button class="btn small ok" data-pall="' + esc(p0.code) + '">✓ 全部通过（' + pendIds.length + '）</button>' : '') +
+        '</span></div>';
+    html += '<table class="rv-table"><thead><tr><th>状态</th><th>选手</th><th>联系</th><th>舞伴 / 队员</th><th>提交时间</th><th>操作</th></tr></thead><tbody>';
+    rs.forEach(function (r) {
+      var cf = DATA.conflicts && DATA.conflicts[String(r.id)];
+      var team = fmtTeam(r);
+      var dim = r.status === 'rejected' ? ' class="muted"' : '';
+      html += '<tr' + dim + '>' +
+        '<td>' + ST_TAG[r.status] + (cf ? ' ' + cf.types.map(function (x) { return CONFLICT_TAG[x] || ''; }).join(' ') : '') + '</td>' +
+        '<td><b>' + esc(r.name) + '</b>' + (r.role ? ' <small class="muted">' + esc(r.role) + '</small>' : '') +
+          (r.review_note ? '<br><small class="muted">' + esc(r.review_note) + '</small>' : '') + '</td>' +
+        '<td class="muted">' + esc(r.contact_phone || '—') + '</td>' +
+        '<td>' + esc(r.partner || (team ? '队员：' + team : '—')) +
+          (r.partner_unit ? ' <small class="muted">（' + esc(r.partner_unit) + '）</small>' : '') + '</td>' +
+        '<td class="muted">' + esc((r.created_at || '').slice(5, 16)) + '</td>' +
+        '<td><span style="display:flex;gap:4px">' +
+          (r.status !== 'approved' && r.status !== 'imported' ? '<button class="btn tiny ok" data-rid="' + r.id + '" data-act="approve">通过</button>' : '') +
+          (r.status !== 'rejected' && r.status !== 'imported' ? '<button class="btn tiny danger" data-rid="' + r.id + '" data-act="reject">驳回</button>' : '') +
+        '</span></td></tr>';
+    });
+    html += '</tbody></table></div>';
+  });
+  if (emptyProjs.length) {
+    html += '<div class="card muted">暂无报名的项目（' + emptyProjs.length + '）：' + emptyProjs.join('、') + '</div>';
+  }
+  if (!html) html = '<div class="card muted">没有符合条件的报名记录。</div>';
+  wrap.innerHTML = html;
+}
+
+document.getElementById('rv-only-pend').onchange = renderReview;
+document.getElementById('rv-hide-rejected').onchange = renderReview;
+
+document.getElementById('rv-projects').addEventListener('click', function (e) {
+  var b = e.target.closest('button[data-act]');
+  if (b) { review([parseInt(b.dataset.rid, 10)], b.dataset.act); return; }
+  var all = e.target.closest('button[data-pall]');
+  if (all) {
+    /* 收集该项目全部待审核行 id（以 DATA 为准，不依赖 DOM 过滤态） */
+    var pcode = all.dataset.pall;
+    var pendIds = DATA.rows
+      .filter(function (r) { return r.status === 'pending' && (r.projects || '').split(',').indexOf(pcode) > -1; })
+      .map(function (r) { return r.id; });
+    if (!pendIds.length) return;
+    var names = pendIds.length;
+    if (!confirm('将项目「' + projName(pcode) + '」的 ' + names + ' 条待审核报名全部通过？')) return;
+    review(pendIds, 'approve');
+  }
+});
+
+loadRegData().then(renderReview).catch(function (e) {
+  document.getElementById('rv-projects').innerHTML = '<div class="card err">' + esc(e.message) + '</div>';
+});
+{% endblock %}

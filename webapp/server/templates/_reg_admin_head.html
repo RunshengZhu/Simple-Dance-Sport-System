@@ -1,0 +1,8 @@
+{% macro head(comp, tab, title_suffix) -%}
+<h1>{{ {'setup': '设项', 'reg': '报名管理', 'review': '报名审核'}[tab] }} <span class="muted">{{ comp.name }} · {{ title_suffix }}</span></h1>
+<nav class="reg-admin-tabs" aria-label="报名管理子页">
+  <a href="/events/{{ comp.id }}/registrations/setup" class="{{ 'on' if tab == 'setup' }}">设项</a>
+  <a href="/events/{{ comp.id }}/registrations" class="{{ 'on' if tab == 'reg' }}">报名</a>
+  <a href="/events/{{ comp.id }}/registrations/review" class="{{ 'on' if tab == 'review' }}">审核</a>
+</nav>
+{%- endmacro %}

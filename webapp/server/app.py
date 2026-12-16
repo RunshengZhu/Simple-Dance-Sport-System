@@ -106,11 +106,13 @@ _COMPCID_RE = re.compile(r"^/(api/)?events/(\d+)")
 _NAV_GROUPS = [
     ("prep", "筹备工作台", [
         ("/overview", "① 赛事信息"),
-        ("/registrations", "② 设项与报名"),
-        ("/roster", "③ 参赛名单"),
-        ("/schedule", "④ 赛程编排"),
-        ("/staff-links", "⑤ 工作人员与裁判"),
-        ("/cert-design", "⑥ 荣誉证书设计"),
+        ("/registrations/setup", "② 设项"),
+        ("/registrations", "③ 报名"),
+        ("/registrations/review", "④ 报名审核"),
+        ("/roster", "⑤ 参赛名单"),
+        ("/schedule", "⑥ 赛程编排"),
+        ("/staff-links", "⑦ 工作人员与裁判"),
+        ("/cert-design", "⑧ 荣誉证书设计"),
     ]),
     ("run", "比赛控制", [
         ("/runboard", "赛程执行总表"),
@@ -130,21 +132,29 @@ def _nav_for(path: str, comp_id: int, query: str = ""):
     R100b：项目管理与赛程编排同路径不同 tab 参数（?tab=projects），按 query 区分高亮。"""
     base = "/events/{0}".format(comp_id)
     cur_g, cur_l = "", ""
+    best_kind = 9   # R173d 0=精确匹配 1=前缀匹配：精确优先（/registrations 与其 /setup、/review 子页互为前缀）
     for gid, glabel, items in _NAV_GROUPS:
         for sub_path, sub_label in items:
             full = base + sub_path
             full_path = full.split("?")[0]
-            if path == full_path or path.startswith(full_path + "/") or path.startswith(full_path + "#"):
-                if "?" in sub_path:
-                    params = sub_path.split("?", 1)[1]
-                    if not all(pv.strip() in query for pv in params.split("&")):
-                        continue   # 带参数项：query 未命中则不匹配
-                else:
-                    # 无参项让位：同路径存在带参数兄弟项且 query 命中其参数
-                    sib = [sp0.split("?", 1)[1] for sp0, _sl in items
-                           if sp0.split("?", 1)[0] == sub_path and "?" in sp0]
-                    if sib and any(all(pv.strip() in query for pv in sp.split("&")) for sp in sib):
-                        continue
+            if path == full_path:
+                kind = 0
+            elif path.startswith(full_path + "/") or path.startswith(full_path + "#"):
+                kind = 1
+            else:
+                continue
+            if "?" in sub_path:
+                params = sub_path.split("?", 1)[1]
+                if not all(pv.strip() in query for pv in params.split("&")):
+                    continue   # 带参数项：query 未命中则不匹配
+            else:
+                # 无参项让位：同路径存在带参数兄弟项且 query 命中其参数
+                sib = [sp0.split("?", 1)[1] for sp0, _sl in items
+                       if sp0.split("?", 1)[0] == sub_path and "?" in sp0]
+                if sib and any(all(pv.strip() in query for pv in sp.split("&")) for sp in sib):
+                    continue
+            if kind <= best_kind:
+                best_kind = kind
                 cur_g, cur_l = gid, sub_label
         if path.startswith(base + "/console/"):
             cur_g, cur_l = "run", "赛程执行总表"
@@ -926,6 +936,11 @@ async def overview_page(request: Request, competition_id: int):
         (competition_id,)))
     n_comp = conn.execute("SELECT COUNT(*) c FROM competitors WHERE competition_id=?",
                           (competition_id,)).fetchone()["c"]
+    # R173d 报名侧计数（此前「报项条目」错用正式名单表——报名阶段恒 0，与报名页对不上）
+    n_reg = conn.execute("SELECT COUNT(*) c FROM registrations WHERE competition_id=? AND status!='rejected'",
+                         (competition_id,)).fetchone()["c"]
+    n_reg_pend = conn.execute("SELECT COUNT(*) c FROM registrations WHERE competition_id=? AND status='pending'",
+                              (competition_id,)).fetchone()["c"]
     n_judge = conn.execute("SELECT COUNT(*) c FROM judges WHERE competition_id=?",
                            (competition_id,)).fetchone()["c"]
     n_unit = conn.execute("SELECT COUNT(DISTINCT unit) c FROM competitors WHERE competition_id=? AND unit!=''",
@@ -952,7 +967,9 @@ async def overview_page(request: Request, competition_id: int):
     else:
         phase = "比赛中"
     checklist = [
-        {"done": n_comp > 0, "label": "报项名单", "detail": f"{n_comp} 条", "href": f"/events/{competition_id}/roster"},
+        {"done": n_comp > 0, "label": "正式名单（编入）", "detail": f"{n_comp} 条", "href": f"/events/{competition_id}/roster"},
+        {"done": n_reg > 0 and n_reg_pend == 0, "label": "报名审核",
+         "detail": f"{n_reg} 条 · 待审 {n_reg_pend}", "href": f"/events/{competition_id}/registrations/review"},
         {"done": n_judge > 0, "label": "裁判名单", "detail": f"{n_judge} 名", "href": f"/events/{competition_id}/roster#judges"},
         {"done": len(evs) > 0, "label": "赛程编排", "detail": f"{len(evs)} 场", "href": f"/events/{competition_id}/schedule"},
         {"done": (not pend) or (seq_set == len(pend) and seq_set > 0), "label": "出场顺序",
@@ -982,7 +999,8 @@ async def overview_page(request: Request, competition_id: int):
         "ORDER BY COALESCE(run_seq, 9999) LIMIT 1", (competition_id,)))
     return templates.TemplateResponse(request, "overview.html", {
         "request": request, "comp": comp, "phase": phase, "checklist": checklist, "actions": actions,
-        "stats": {"competitors": n_comp, "judges": n_judge, "units": n_unit, "events": len(evs),
+        "stats": {"competitors": n_comp, "reg_total": n_reg, "reg_pending": n_reg_pend,
+                  "judges": n_judge, "units": n_unit, "events": len(evs),
                   "pending": by["pending"], "scoring": by["scoring"], "calculated": by["calculated"],
                   "published": by["published"]},
         "next_ev": next_ev, "setup_done": bool(comp["setup_done"]),
@@ -6036,9 +6054,29 @@ async def api_unit_register_import(competition_id: int, unit: str, token: str, r
 
 @app.get("/events/{competition_id}/registrations", response_class=HTMLResponse)
 async def registrations_page(request: Request, competition_id: int):
+    """R173d 报名管理（③ 报名子页：设置/入口/明细/编入）。设项与审核拆为独立子页。"""
     require_admin(request)
     comp = _comp_or_404(competition_id)
-    return templates.TemplateResponse(request, "registrations.html", {"request": request, "comp": comp})
+    return templates.TemplateResponse(request, "registrations.html",
+                                      {"request": request, "comp": comp, "tab": "reg"})
+
+
+@app.get("/events/{competition_id}/registrations/setup", response_class=HTMLResponse)
+async def registrations_setup_page(request: Request, competition_id: int):
+    """R173d 设项子页：批量生成 / 单个添加 / 项目画像与报名数。"""
+    require_admin(request)
+    comp = _comp_or_404(competition_id)
+    return templates.TemplateResponse(request, "reg_setup.html",
+                                      {"request": request, "comp": comp, "tab": "setup"})
+
+
+@app.get("/events/{competition_id}/registrations/review", response_class=HTMLResponse)
+async def registrations_review_page(request: Request, competition_id: int):
+    """R173d 审核子页：按项目分组的全部报名名单 + 逐条/整项审核动作。"""
+    require_admin(request)
+    comp = _comp_or_404(competition_id)
+    return templates.TemplateResponse(request, "reg_review.html",
+                                      {"request": request, "comp": comp, "tab": "review"})
 
 
 def _reg_norm(name):
