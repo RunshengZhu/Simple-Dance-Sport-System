@@ -100,7 +100,7 @@ function openRegEdit(rid, anchorEl) {
 }
 
 /* —— 总表（去重）：按 项目×搭档组合 合并，组内男前女后 —— */
-function masterGroups(projectCode, onlyPend) {
+function masterGroups(projectCode, onlyPend, pform0) {
   var rs = DATA.rows.filter(function (r) {
     if (r.status === 'rejected') return false;
     return (r.projects || '').split(',').indexOf(projectCode) > -1;
@@ -120,8 +120,8 @@ function masterGroups(projectCode, onlyPend) {
       return gx - gy || x.id - y.id;
     });
     var leader = ordered[0];
-    var partnerEntry = g.length > 1 ? ordered[1] : null;
-    var partnerName = leader.partner || (partnerEntry ? partnerEntry.name : '');
+    var partnerEntry = (g.length > 1 && pform0 === 'double') ? ordered[1] : null;
+    var partnerName = pform0 === 'double' ? (leader.partner || (partnerEntry ? partnerEntry.name : '')) : '';
     return {g: g, leader: leader, partnerEntry: partnerEntry,
             partnerName: partnerName,
             pend: g.filter(function (r) { return r.status === 'pending'; })};
@@ -148,7 +148,7 @@ function renderMaster() {
   var html = '';
   var emptyProjs = [];
   DATA.projects.forEach(function (p0) {
-    var groups = masterGroups(p0.code, onlyPend);
+    var groups = masterGroups(p0.code, onlyPend, p0.pform);
     var hasAny = DATA.rows.some(function (r) {
       return r.status !== 'rejected' && (r.projects || '').split(',').indexOf(p0.code) > -1;
     });
@@ -168,17 +168,20 @@ function renderMaster() {
     groups.forEach(function (m) {
       var leader = m.leader;
       var pendIds = m.pend.map(function (r) { return r.id; });
-      var nameCell = '<b data-edit="' + leader.id + '" style="cursor:pointer" title="点击补录/修改基础信息">' + esc(leader.name) + '</b> ' + genderTag(leader.gender) +
+      /* R173g 合并行每个选手都有独立编辑入口：姓名旁 ✏️ + 操作列「编辑选手/编辑舞伴」 */
+      var nameCell = '<b>' + esc(leader.name) + '</b> ' + genderTag(leader.gender) +
+        ' <span class="btn tiny secondary" data-edit="' + leader.id + '" style="cursor:pointer" title="编辑该选手的基础信息">✏️</span>' +
         (m.g.length > 1 ? ' <span class="tag" title="多条报名合并为一行（互报/重复）">' + m.g.length + ' 条合一</span>' : '');
-      var partnerCell;
+      var partnerCell, editPartnerBtn = '';
       if (isGroup) {
         var teams = m.g.map(function (r) { return fmtTeam(r); }).filter(Boolean).join('；');
         partnerCell = teams ? esc(teams) : '—';
       } else {
         var pg = m.partnerEntry ? genderTag(m.partnerEntry.gender)
                                 : (m.partnerName && leader.gender ? '<span class="tag gray" title="对方未报名，无法带出性别">—</span>' : '');
-        partnerCell = (m.partnerName ? '<span' + (m.partnerEntry ? ' data-edit="' + m.partnerEntry.id + '" style="cursor:pointer" title="点击补录/修改基础信息"' : '') + '>' + esc(m.partnerName) + '</span>' : '—') +
-          (m.partnerName ? ' ' + pg : '');
+        partnerCell = (m.partnerName ? '<b>' + esc(m.partnerName) + '</b> ' + pg +
+          (m.partnerEntry ? ' <span class="btn tiny secondary" data-edit="' + m.partnerEntry.id + '" style="cursor:pointer" title="编辑该选手的基础信息">✏️</span>' : '') : '—');
+        if (m.partnerEntry) editPartnerBtn = '<button class="btn tiny secondary" data-edit2="' + m.partnerEntry.id + '" data-editcol="3">编辑舞伴</button>';
       }
       html += '<tr>' +
         '<td>' + groupStatusChips(m.g) + '</td>' +
@@ -186,9 +189,10 @@ function renderMaster() {
           (m.pend.length && leader.review_note ? '<br><small class="muted">' + esc(leader.review_note) + '</small>' : '') + '</td>' +
         '<td>' + partnerCell + '</td>' +
         '<td class="muted">' + esc(leader.contact_phone || '—') + '</td>' +
-        '<td><span style="display:flex;gap:4px">' +
+        '<td><span style="display:flex;gap:4px;flex-wrap:wrap">' +
           (pendIds.length ? '<button class="btn tiny ok" data-pgroup="' + esc(p0.code) + '" data-ids="' + pendIds.join(',') + '">✓ 通过（' + pendIds.length + '）</button>' : '') +
-          '<button class="btn tiny secondary" data-edit2="' + leader.id + '">编辑</button>' +
+          '<button class="btn tiny secondary" data-edit2="' + leader.id + '" data-editcol="2">编辑选手</button>' +
+          editPartnerBtn +
         '</span></td></tr>';
     });
     html += '</tbody></table></div>';
@@ -229,18 +233,22 @@ function renderEntries() {
         '<span style="margin-left:auto">' +
           (pendIds.length ? '<button class="btn small ok" data-pall="' + esc(p0.code) + '">✓ 全部通过（' + pendIds.length + '）</button>' : '') +
         '</span></div>';
-    html += '<table class="rv-table"><thead><tr><th>状态</th><th>选手</th><th>联系</th><th>舞伴 / 队员</th><th>提交时间</th><th>操作</th></tr></thead><tbody>';
+    var isDbl = p0.pform === 'double';
+    var isGrp = p0.pform === 'group';
+    html += '<table class="rv-table"><thead><tr><th>状态</th><th>选手</th><th>联系</th><th>' + (isGrp ? '队员' : '舞伴 / 队员') + '</th><th>提交时间</th><th>操作</th></tr></thead><tbody>';
     rs.forEach(function (r) {
       var cf = DATA.conflicts && DATA.conflicts[String(r.id)];
       var team = fmtTeam(r);
       var dim = r.status === 'rejected' ? ' class="muted"' : '';
+      /* R173g 非双人项目不显示舞伴（单人/集体行的 partner 列恒空） */
+      var pv = isDbl ? (r.partner || '—') : (isGrp ? (team || '—') : '—');
       html += '<tr' + dim + '>' +
         '<td>' + ST_TAG[r.status] + (cf ? ' ' + cf.types.map(function (x) { return CONFLICT_TAG[x] || ''; }).join(' ') : '') + '</td>' +
         '<td><b>' + esc(r.name) + '</b> ' + genderTag(r.gender) + (r.role ? ' <small class="muted">' + esc(r.role) + '</small>' : '') +
           (r.review_note ? '<br><small class="muted">' + esc(r.review_note) + '</small>' : '') + '</td>' +
         '<td class="muted">' + esc(r.contact_phone || '—') + '</td>' +
-        '<td>' + esc(r.partner || (team ? '队员：' + team : '—')) +
-          (r.partner_unit ? ' <small class="muted">（' + esc(r.partner_unit) + '）</small>' : '') + '</td>' +
+        '<td>' + esc(pv) +
+          (isDbl && r.partner_unit ? ' <small class="muted">（' + esc(r.partner_unit) + '）</small>' : '') + '</td>' +
         '<td class="muted">' + esc((r.created_at || '').slice(5, 16)) + '</td>' +
         '<td><span style="display:flex;gap:4px">' +
           (r.status !== 'approved' && r.status !== 'imported' ? '<button class="btn tiny ok" data-rid="' + r.id + '" data-act="approve">通过</button>' : '') +
@@ -280,7 +288,8 @@ document.getElementById('rv-projects').addEventListener('click', function (e) {
   if (ed) { openRegEdit(parseInt(ed.dataset.edit, 10), ed); return; }
   var ed2 = e.target.closest('button[data-edit2]');
   if (ed2) {
-    var td = ed2.closest('tr').querySelector('td:nth-child(2)');
+    var col = ed2.dataset.editcol || '2';
+    var td = ed2.closest('tr').querySelector('td:nth-child(' + col + ')');
     openRegEdit(parseInt(ed2.dataset.edit2, 10), td);
     return;
   }

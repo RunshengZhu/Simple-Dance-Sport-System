@@ -5395,6 +5395,9 @@ async def api_register_submit(competition_id: int, request: Request = None):
             raise HTTPException(status_code=400, detail="每单位限报 %d 条：%s 已有 %d 条，本次提交 %d 条将超出"
                                 % (max_u, unit or "该单位", existing_n, len(members)))
     submit_code = "BM" + secrets.token_hex(3).upper()
+    # R173g 项目形式：单人/集体项目一律不落舞伴（partner 是双人项目专属字段，
+    # 此前缺省回落 m.partner 会把首个双人项目的舞伴写进单人项目行）
+    proj_pform = {p0["code"]: p0.get("pform") for p0 in _reg_proj_list(conn, competition_id)}
     ins, new_ins, problems, seen = 0, 0, [], set()
     merged_codes = []   # R148：合并进已有报名时，沿用旧提交码——否则响应码查无记录（幽灵码）
     merged_ids = []     # R152：被合并的已有条目 id（查重警告也覆盖它们）
@@ -5470,7 +5473,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
             for p0 in projs:
                 tm0 = [str(x).strip() for x in (m.get("team_members") or []) if str(x).strip()]
                 new_entries[p0] = {
-                    "partner": partners.get(p0, str(m.get("partner") or "")).strip(),
+                    "partner": (partners.get(p0, str(m.get("partner") or "")).strip()) if proj_pform.get(p0) == "double" else "",
                     "role": str(m.get("role") or "").strip()[:20],
                     "partner_unit": str(m.get("partner_unit") or "").strip(),
                     "partner_role": str(m.get("partner_role") or "").strip()[:20],
@@ -5557,6 +5560,9 @@ async def api_register_submit(competition_id: int, request: Request = None):
         for proj in projs:
             if mode == "individual" and proj in surviving:
                 continue   # R173c 未变更且已通过/已编入：原行保留，不插重复行
+            partner_val = partners.get(proj, str(m.get("partner") or "").strip())
+            if proj_pform.get(proj) != "double":
+                partner_val = ""   # R173g 单人/集体项目不落舞伴
             conn.execute(
                 "INSERT INTO registrations(competition_id, mode, batch_id, unit, contact_name, contact_phone, "
                 "name, gender, unit_self, role, partner, partner_unit, partner_role, partners, projects, note, submit_code, team_members) "
@@ -5567,7 +5573,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
                  phone if mode == "individual" else contact_phone,
                  name, gender, str(m.get("unit") or "").strip(),
                  str(m.get("role") or "").strip()[:20],
-                 partners.get(proj, str(m.get("partner") or "").strip()),
+                 partner_val,
                  str(m.get("partner_unit") or "").strip(),
                  str(m.get("partner_role") or "").strip()[:20],
                  "", proj, note, submit_code,

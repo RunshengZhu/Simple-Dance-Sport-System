@@ -216,14 +216,19 @@ function renderList() {
     var badges = '';
     if (cf) badges = '<div style="margin-top:3px">' + cf.types.map(function (x) { return CONFLICT_TAG[x] || ''; }).join(' ') + '</div>';
     var unit = esc(r.unit || r.unit_self || '—');
-    /* R171m 按项目舞伴展示：partners 有值的逐项「项目名 搭档 X」；否则回落缺省 partner */
+    /* R171m 按项目舞伴展示：partners 有值的逐项「项目名 搭档 X」；否则回落缺省 partner。
+       R173g 单人/集体项目不显示舞伴（partner 列恒空，历史脏数据也不展示） */
     var pmap = {};
     try { pmap = JSON.parse(r.partners || '{}') || {}; } catch (e0) {}
+    var anyDouble = (r.projects || '').split(',').filter(Boolean).some(function (p) {
+      var p0 = DATA.projects.filter(function (x) { return x.code === p; })[0];
+      return p0 && p0.pform === 'double';
+    });
     var puParts = (r.projects || '').split(',').filter(Boolean)
       .filter(function (p) { return pmap[p]; })
       .map(function (p) { return esc(projName(p)) + ' 搭档 ' + esc(pmap[p]); });
-    var puLine = (puParts.length ? puParts.join('；') : (r.partner ? '搭档 ' + esc(r.partner) : '')) +
-      (r.partner || puParts.length ? ' · ' : '') +
+    var puLine = (puParts.length ? puParts.join('；') : (anyDouble && r.partner ? '搭档 ' + esc(r.partner) : '')) +
+      ((anyDouble && r.partner) || puParts.length ? ' · ' : '') +
       ((r.unit || r.unit_self) ? '单位 ' + unit : '');
     html += '<tr class="rc-row" data-rid="' + r.id + '">' +
       '<td><input type="checkbox" class="r-sel" data-rid="' + r.id + '"></td>' +
@@ -241,7 +246,7 @@ function renderList() {
           (r.note ? '<br>备注：' + esc(r.note) : '') +
         '</div></details>' +
         (r.review_note ? '<br><small class="muted">审核备注：' + esc(r.review_note) + '</small>' : '') + '</td>' +
-      '<td class="hm">' + esc(r.partner || '—') + '</td>' +
+      '<td class="hm">' + (anyDouble ? esc(r.partner || '—') : '—') + '</td>' +
       '<td class="hm">' + unit + '</td>' +
       '<td class="rc-proj">' + projs + '</td>' +
       '<td>' +

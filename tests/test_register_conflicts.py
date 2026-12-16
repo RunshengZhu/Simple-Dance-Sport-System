@@ -242,6 +242,23 @@ def test_overwrite_partner_and_mutual_dedup(env):
     assert len(comp) == 1 and comp[0]["name"] == "选手甲" and comp[0]["partner"] == "选手丙"
 
 
+def test_single_project_no_partner(env):
+    """R173g 同次提交单人+双人项目：单人行不落舞伴（此前回落首个双人舞伴，显示错乱）。"""
+    cid = env["cid"]
+    conn = db_module.get_db()
+    req("POST", "/api/events/%d/projects" % cid,
+        json={"name": "华尔兹单人R173g", "pform": "single", "phone": "13806776899"}, role="admin")
+    single = db_module.rows(conn.execute(
+        "SELECT code FROM projects WHERE competition_id=? AND pform='single' ORDER BY code DESC LIMIT 1", (cid,)))[0]["code"]
+    _submit(cid, {"mode": "individual", "contact_name": "领队H", "contact_phone": "13800000901",
+                  "members": [{"name": "选手壬", "gender": "男", "partner": "双人伴",
+                               "projects": ["1", single], "phone": "13800000901"}]})
+    rows = {r["projects"]: r["partner"] for r in db_module.rows(conn.execute(
+        "SELECT projects, partner FROM registrations WHERE name='选手壬'"))}
+    assert rows["1"] == "双人伴", rows
+    assert rows[single] == "", "单人项目行不应落舞伴: %s" % rows
+
+
 def test_overwrite_drops_roster_project(env):
     """R171x 覆盖对称闭环：编入后放弃的项目 → 覆盖提交 → 编入时从名单移除。"""
     cid = env["cid"]
