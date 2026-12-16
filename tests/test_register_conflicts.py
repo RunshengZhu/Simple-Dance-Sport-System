@@ -80,13 +80,14 @@ def test_mutual_registration_flags_and_dedup(env):
     # S2: 林小夏+陈冠希 华尔兹（互报——不同手机号）
     r2 = _submit(cid, {"mode": "individual", "contact_name": "林小夏", "contact_phone": "13822222222",
                        "members": [{"name": "林小夏", "gender": "女", "partner": "陈冠希", "projects": ["1"], "phone": "13823758032"}]})
-    assert any("搭档" in w for w in r2["warnings"]), r2
-    # 审核列表冲突映射
+    assert any("互报" in w for w in r2["warnings"]), r2
+    # 审核列表冲突映射：正常互报标 informational 的 mutual_pair（R173e），不再是 dup_pair 警告
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     ids = {r["name"]: r["id"] for r in d["rows"]}
     c1 = d["conflicts"][str(ids["陈冠希"])]
     c2 = d["conflicts"][str(ids["林小夏"])]
-    assert "dup_pair" in c1["types"] and "dup_pair" in c2["types"]
+    assert "mutual_pair" in c1["types"] and "mutual_pair" in c2["types"], (c1, c2)
+    assert "dup_pair" not in c1["types"] and "dup_pair" not in c2["types"], (c1, c2)
     assert ids["林小夏"] in c1["related"] and ids["陈冠希"] in c2["related"]
     # 全部通过 → 编入：互报只取最早一条，S2 整条跳过
     for rid in (ids["陈冠希"], ids["林小夏"]):
@@ -98,6 +99,17 @@ def test_mutual_registration_flags_and_dedup(env):
     assert d["persons"] == 1 and d["rows"] == 1, d          # 只编 1 人 1 行
     assert len(d["skipped"]) == 1 and "重复报名" in d["skipped"][0]["reason"], d
     # 名单一行：101 陈冠希（搭档林小夏）
+    # R173e 同向重复：同名不同手机号都报「陈冠希→林小夏」同项目（非互向）→ 真冲突 dup_pair
+    r3 = _submit(cid, {"mode": "individual", "contact_name": "陈冠希", "contact_phone": "13811119999",
+                       "members": [{"name": "陈冠希", "gender": "男", "partner": "林小夏",
+                                    "projects": ["1"], "phone": "13811119999"}]})
+    d2 = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
+    rows_c = [r for r in d2["rows"] if r["name"] == "陈冠希"]
+    assert len(rows_c) == 2, rows_c   # 原账号（已编入）+ 同名新账号各一条
+    dup_row = next(r0 for r0 in rows_c if r0["status"] == "pending")
+    c0 = d2["conflicts"][str(dup_row["id"])]
+    assert "dup_pair" in c0["types"], c0   # 与同名旧行 = 同向重复，真冲突
+    assert "dup_person" in c0["types"], c0
     rows = req("GET", "/api/events/%d/registrations" % cid, role="admin")
     assert rows.status_code == 200
     comp = [x for x in req("GET", "/api/public/events/%d/schedule" % cid).json().get("events", [])]  # noqa

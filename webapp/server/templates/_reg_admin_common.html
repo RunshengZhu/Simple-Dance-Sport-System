@@ -16,11 +16,20 @@ var ST_TAG = {pending: '<span class="tag warn">待审核</span>', approved: '<sp
               rejected: '<span class="tag gray">未通过</span>', imported: '<span class="tag acc">已编入</span>'};
 /* R152 冲突徽章口径：重复搭档 / 同名多报 / 单位冲突 / 已在名单 */
 var CONFLICT_TAG = {
-  dup_pair: '<span class="tag warn" title="同一搭档组合在他处重复报名（选手与舞伴互报）">🔁 重复搭档</span>',
+  mutual_pair: '<span class="tag" title="两位选手互为搭档报名——正常互报，编入时自动只保留一对背号，无需处理">互报</span>',
+  dup_pair: '<span class="tag warn" title="同一搭档组合被同账号重复报名或同向重复——请裁决是否驳回其一">🔁 重复搭档</span>',
   dup_person: '<span class="tag warn" title="同一选手姓名有多条报名">🔁 同名多报</span>',
   unit_conflict: '<span class="tag acc" title="同一选手被报在不同单位——一人只能属于一个单位">⚠️ 单位冲突</span>',
   imported_conflict: '<span class="tag gray" title="选手同项目已在正式名单中">已在名单</span>'
 };
+
+/* R173e 真实冲突条目：互报（mutual_pair）是正常行为，不计入冲突数与冲突过滤 */
+function conflictEntries() {
+  return Object.keys(DATA.conflicts || {}).filter(function (k) {
+    var types = DATA.conflicts[k].types || [];
+    return types.some(function (t) { return t !== 'mutual_pair'; });
+  });
+}
 
 /* 审核动作（通过/驳回）：驳回需填原因（选手可见）。成功后整页刷新——子页轻量，重载最可靠 */
 async function review(ids, action) {

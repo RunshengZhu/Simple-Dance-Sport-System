@@ -198,9 +198,10 @@ function renderStats() {
 function renderList() {
   var st = document.getElementById('r-filter-st').value;
   var q = document.getElementById('r-search').value.trim().toLowerCase();
+  var realCf = conflictEntries();
   var rows = DATA.rows.filter(function (r) {
     var cf = DATA.conflicts && DATA.conflicts[String(r.id)];
-    if (st === 'conflict') { if (!cf) return false; }
+    if (st === 'conflict') { if (!cf || realCf.indexOf(String(r.id)) < 0) return false; }
     else if (st !== 'all' && r.status !== st) return false;
     if (q && ((r.name || '') + (r.unit || '') + (r.submit_code || '')).toLowerCase().indexOf(q) < 0) return false;
     return true;
@@ -280,7 +281,7 @@ document.getElementById('reg-list').addEventListener('click', function (e) {
   if (det) det.hidden = !det.hidden;
 });
 function conflictCount() {
-  return Object.keys(DATA.conflicts || {}).filter(function (k) { return (DATA.conflicts[k].related || []).length || DATA.conflicts[k].types.length; }).length;
+  return conflictEntries().length;   /* R173e 互报不计入冲突 */
 }
 /* R152 智能编入按钮：勾选含待审核条目 → 一步「通过并编入」；全部已通过 → 「编入名单」 */
 function paintConvertBtn() {

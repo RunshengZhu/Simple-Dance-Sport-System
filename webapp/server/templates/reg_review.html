@@ -44,7 +44,7 @@ function renderReview() {
   var nOk = rows.filter(function (r) { return r.status === 'approved'; }).length;
   var nIn = rows.filter(function (r) { return r.status === 'imported'; }).length;
   var nRej = rows.filter(function (r) { return r.status === 'rejected'; }).length;
-  var conflictN = Object.keys(DATA.conflicts || {}).length;
+  var conflictN = conflictEntries().length;   /* R173e 互报不计入冲突 */
   document.getElementById('rv-chips').innerHTML =
     '<span class="tag warn">待审核 ' + nPend + '</span> ' +
     '<span class="tag ok">已通过 ' + nOk + '</span> ' +

@@ -5632,7 +5632,8 @@ async def api_register_submit(competition_id: int, request: Request = None):
             if not c:
                 continue
             for typ in c["types"]:
-                msg = {"dup_pair": "该搭档组合已在其他报名中出现（可能为选手与舞伴互报）",
+                msg = {"dup_pair": "该搭档组合被重复报名（同账号重复/同向重复）——请管理员在审核页裁决",
+                       "mutual_pair": "该组合为选手与舞伴互报——编入时自动只保留一对背号（无需处理）",
                        "dup_person": "该选手姓名已有其他报名条目",
                        "unit_conflict": "该选手被报在不同单位（一人只能属于一个单位）",
                        "imported_conflict": "该选手同项目已在正式名单中"}.get(typ, typ)
@@ -6124,18 +6125,27 @@ def _reg_conflicts(conn, competition_id):
                 d["related"].append(x)
         d["note"] = note
 
-    # 重复搭档（互报）
+    # 重复搭档（R173e 互报甄别：不同手机号且互为搭档 = 正常互报，编入时自动去重，
+    # 标 informational 的 mutual_pair——此前一律标 dup_pair 警告，审核页满屏冲突
+    # 让正常互报看起来像未处理问题；同账号重复/同向重复才是真冲突，保持 dup_pair）
     for key, lst in by_pair.items():
         if len(lst) < 2:
             continue
         for i, a in enumerate(lst):
             others = [b for j, b in enumerate(lst) if j != i]
             overlap = [b for b in others if a["_projs"] & b["_projs"]]
-            if overlap:
-                rel = [b["id"] for b in overlap]
-                flag(a["id"], "dup_pair",
-                     "同一搭档组合重复报名（与 %s）" % "、".join("#%d %s" % (b["id"], b["submit_code"] or "?") for b in overlap),
-                     rel)
+            for b in overlap:
+                # 互报 = 两个不同姓名互为搭档（镜像）；同姓名行（同名不同手机号再报一次）
+                # 是同向重复，标 dup_pair 交管理员裁决（dup_person 也会同时命中）
+                reciprocal = a["partner"] == b["name"] and b["partner"] == a["name"] \
+                    and _reg_norm(a["name"]) != _reg_norm(b["name"])
+                if reciprocal:
+                    flag(a["id"], "mutual_pair",
+                         "互报（与 %s）——编入时自动只保留一对背号" % b["name"], [b["id"]])
+                else:
+                    flag(a["id"], "dup_pair",
+                         "同一搭档组合重复报名（与 %s）" % "、".join("#%d %s" % (x["id"], x["submit_code"] or "?") for x in overlap),
+                         [x["id"] for x in overlap])
     # 同名多报 + 单位冲突
     # R173 同名但不同身份（模式/联系手机）才构成「多报」——一项目一行模型下同一次
     # 提交天然多行（姓名+手机号=同一选手），自报 dup_person 会让每次提交恒带警告。
