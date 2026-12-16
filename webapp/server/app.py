@@ -5563,10 +5563,13 @@ async def api_register_submit(competition_id: int, request: Request = None):
             partner_val = partners.get(proj, str(m.get("partner") or "").strip())
             if proj_pform.get(proj) != "double":
                 partner_val = ""   # R173g 单人/集体项目不落舞伴
+            pg_val = str(m.get("partner_gender") or "").strip()
+            if pg_val not in ("男", "女"):
+                pg_val = ""
             conn.execute(
                 "INSERT INTO registrations(competition_id, mode, batch_id, unit, contact_name, contact_phone, "
-                "name, gender, unit_self, role, partner, partner_unit, partner_role, partners, projects, note, submit_code, team_members) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "name, gender, unit_self, role, partner, partner_gender, partner_unit, partner_role, partners, projects, note, submit_code, team_members) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (competition_id, mode, batch_id,
                  unit or str(m.get("unit") or "").strip(),
                  name if mode == "individual" else contact_name,
@@ -5574,6 +5577,7 @@ async def api_register_submit(competition_id: int, request: Request = None):
                  name, gender, str(m.get("unit") or "").strip(),
                  str(m.get("role") or "").strip()[:20],
                  partner_val,
+                 pg_val if proj_pform.get(proj) == "double" else "",
                  str(m.get("partner_unit") or "").strip(),
                  str(m.get("partner_role") or "").strip()[:20],
                  "", proj, note, submit_code,
@@ -6268,6 +6272,11 @@ async def api_registration_update(competition_id: int, reg_id: int, request: Req
         if v not in ("男", "女", ""):
             raise HTTPException(status_code=400, detail="性别须为 男/女")
         sets.append("gender=?"); vals.append(v); labels.append("性别=%s" % (v or "未填"))
+    if "partner_gender" in body:
+        v = str(body["partner_gender"] or "").strip()
+        if v not in ("男", "女", ""):
+            raise HTTPException(status_code=400, detail="舞伴性别须为 男/女")
+        sets.append("partner_gender=?"); vals.append(v); labels.append("舞伴性别=%s" % (v or "未填"))
     for k, label in (("unit_self", "单位"), ("role", "身份"),
                      ("partner_unit", "舞伴单位"), ("partner_role", "舞伴身份")):
         if k in body:

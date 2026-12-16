@@ -148,10 +148,11 @@ var NEED_UNIT_CODE = {{ 'true' if reg.unit_code else 'false' }};
     d.appendChild(picker);
     d._partners = pstore;
     var more = el('details', 'member-more');
-    more.innerHTML = '<summary>补充信息（选填：单位 / 身份 / 舞伴单位 / 舞伴身份）</summary>' +
+    more.innerHTML = '<summary>补充信息（选填：单位 / 身份 / 舞伴性别 / 舞伴单位 / 舞伴身份）</summary>' +
       '<div class="reg-grid">' +
       '<div><label>单位（选填）</label><input class="m-unit" placeholder="不填则用报名单位"></div>' +
       '<div><label>身份</label><input class="m-role" placeholder="如：新生 / 老生"></div>' +
+      '<div><label>舞伴性别</label><select class="m-pgender"><option value="">未填</option><option value="男">男</option><option value="女">女</option></select></div>' +
       '<div><label>舞伴单位</label><input class="m-punit" placeholder="选填"></div>' +
       '<div><label>舞伴身份</label><input class="m-prole" placeholder="如：新生"></div>' +
       '</div>';
@@ -209,6 +210,7 @@ var NEED_UNIT_CODE = {{ 'true' if reg.unit_code else 'false' }};
         role: row.querySelector('.m-role').value.trim(),
         partner: firstPartner,
         partners: partnersMap,
+        partner_gender: (row.querySelector('.m-pgender') || {}).value || '',
         partner_unit: row.querySelector('.m-punit').value.trim(),
         partner_role: row.querySelector('.m-prole').value.trim(),
         team_members: (row.querySelector('.m-team').value || '').split(/\n+/)

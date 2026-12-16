@@ -60,25 +60,35 @@ function genderTag(g) {
   return '<span class="tag warn" title="性别缺失——双人项目总表按男前女后排序，请点姓名补录">性别?</span>';
 }
 
-/* —— 就地编辑基础信息（性别/单位/身份/舞伴单位/舞伴身份）—— */
-var EDIT_FIELDS = [
+/* —— 就地编辑基础信息。R173h 两种目标：
+   row：选手本人（有报名行）→ gender/unit_self/role；
+   partner：只作为舞伴被填报（无自己的行）→ 主报行的 partner_gender/partner_unit/partner_role */
+var ROW_FIELDS = [
   {k: 'gender', label: '性别', type: 'gender'},
   {k: 'unit_self', label: '单位', type: 'text'},
-  {k: 'role', label: '身份', type: 'text'},
+  {k: 'role', label: '身份', type: 'text'}
+];
+var PARTNER_FIELDS = [
+  {k: 'partner_gender', label: '舞伴性别', type: 'gender'},
   {k: 'partner_unit', label: '舞伴单位', type: 'text'},
   {k: 'partner_role', label: '舞伴身份', type: 'text'}
 ];
-function openRegEdit(rid, anchorEl) {
+function openRegEdit(rid, anchorEl, mode) {
+  mode = mode || 'row';
   var r = DATA.rows.filter(function (x) { return x.id === rid; })[0];
   if (!r || !anchorEl) return;
+  var fields = mode === 'partner' ? PARTNER_FIELDS : ROW_FIELDS;
   var cell = anchorEl.closest('td') || anchorEl.parentElement;
   var old = cell.innerHTML;
   var html = '<div class="reg-grid" data-regedit="' + rid + '">' +
-    EDIT_FIELDS.map(function (f) {
+    '<div style="grid-column:1/-1" class="muted"><small>' +
+      (mode === 'partner' ? '补录「' + esc(r.partner || '舞伴') + '」的基础信息（该选手未自行报名，资料存于本条目）' : '编辑「' + esc(r.name) + '」的基础信息') +
+    '</small></div>' +
+    fields.map(function (f) {
       if (f.type === 'gender') {
-        return '<div><label>性别 *</label><select data-k="gender">' +
-          '<option value="">未填</option><option value="男"' + (r.gender === '男' ? ' selected' : '') + '>男</option>' +
-          '<option value="女"' + (r.gender === '女' ? ' selected' : '') + '>女</option></select></div>';
+        return '<div><label>' + f.label + '</label><select data-k="' + f.k + '">' +
+          '<option value="">未填</option><option value="男"' + (r[f.k] === '男' ? ' selected' : '') + '>男</option>' +
+          '<option value="女"' + (r[f.k] === '女' ? ' selected' : '') + '>女</option></select></div>';
       }
       return '<div><label>' + f.label + '</label><input data-k="' + f.k + '" value="' + esc(r[f.k] || '') + '"></div>';
     }).join('') +
@@ -122,8 +132,10 @@ function masterGroups(projectCode, onlyPend, pform0) {
     var leader = ordered[0];
     var partnerEntry = (g.length > 1 && pform0 === 'double') ? ordered[1] : null;
     var partnerName = pform0 === 'double' ? (leader.partner || (partnerEntry ? partnerEntry.name : '')) : '';
+    var partnerGender = pform0 === 'double'
+      ? (partnerEntry ? partnerEntry.gender : (leader.partner_gender || '')) : '';
     return {g: g, leader: leader, partnerEntry: partnerEntry,
-            partnerName: partnerName,
+            partnerName: partnerName, partnerGender: partnerGender,
             pend: g.filter(function (r) { return r.status === 'pending'; })};
   }).filter(function (m) {
     return !onlyPend || m.pend.length;
@@ -168,31 +180,33 @@ function renderMaster() {
     groups.forEach(function (m) {
       var leader = m.leader;
       var pendIds = m.pend.map(function (r) { return r.id; });
-      /* R173g 合并行每个选手都有独立编辑入口：姓名旁 ✏️ + 操作列「编辑选手/编辑舞伴」 */
-      var nameCell = '<b>' + esc(leader.name) + '</b> ' + genderTag(leader.gender) +
-        ' <span class="btn tiny secondary" data-edit="' + leader.id + '" style="cursor:pointer" title="编辑该选手的基础信息">✏️</span>' +
-        (m.g.length > 1 ? ' <span class="tag" title="多条报名合并为一行（互报/重复）">' + m.g.length + ' 条合一</span>' : '');
-      var partnerCell, editPartnerBtn = '';
-      if (isGroup) {
-        var teams = m.g.map(function (r) { return fmtTeam(r); }).filter(Boolean).join('；');
-        partnerCell = teams ? esc(teams) : '—';
-      } else {
-        var pg = m.partnerEntry ? genderTag(m.partnerEntry.gender)
-                                : (m.partnerName && leader.gender ? '<span class="tag gray" title="对方未报名，无法带出性别">—</span>' : '');
-        partnerCell = (m.partnerName ? '<b>' + esc(m.partnerName) + '</b> ' + pg +
-          (m.partnerEntry ? ' <span class="btn tiny secondary" data-edit="' + m.partnerEntry.id + '" style="cursor:pointer" title="编辑该选手的基础信息">✏️</span>' : '') : '—');
-        if (m.partnerEntry) editPartnerBtn = '<button class="btn tiny secondary" data-edit2="' + m.partnerEntry.id + '" data-editcol="3">编辑舞伴</button>';
+      /* R173h 总表双人男前女后：领队为女且舞伴性别为男 → 舞伴排前（显示口径；
+         编入背号归属仍以条目为准）。每个显示位各带编辑入口——舞伴未报名时
+         编辑其 partner_* 资料存在主报行 */
+      var partnerFirst = leader.gender === '女' && m.partnerGender === '男';
+      function slot(spec) {
+        var mode = (spec.edit && spec.edit.mode) || 'row';
+        return '<b>' + esc(spec.name) + '</b> ' + genderTag(spec.gender) +
+          (spec.edit ? ' <span class="btn tiny secondary" data-editp="' + spec.edit.rid + '" data-editmode="' + mode + '" style="cursor:pointer" title="编辑基础信息">✏️</span>' : '');
       }
+      var leaderSpec = {name: leader.name, gender: leader.gender, edit: {rid: leader.id, mode: 'row'}};
+      var partnerSpec = m.partnerName
+        ? {name: m.partnerName, gender: m.partnerGender,
+           edit: m.partnerEntry ? {rid: m.partnerEntry.id, mode: 'row'} : {rid: leader.id, mode: 'partner'}}
+        : null;
+      var c1 = partnerFirst ? slot(partnerSpec) : slot(leaderSpec);
+      var c2 = partnerFirst ? slot(leaderSpec) : (partnerSpec ? slot(partnerSpec) : '—');
+      var chipMerge = m.g.length > 1 ? ' <span class="tag" title="多条报名合并为一行（互报/重复）">' + m.g.length + ' 条合一</span>' : '';
       html += '<tr>' +
         '<td>' + groupStatusChips(m.g) + '</td>' +
-        '<td>' + nameCell +
+        '<td>' + c1 + chipMerge +
           (m.pend.length && leader.review_note ? '<br><small class="muted">' + esc(leader.review_note) + '</small>' : '') + '</td>' +
-        '<td>' + partnerCell + '</td>' +
+        '<td>' + c2 + '</td>' +
         '<td class="muted">' + esc(leader.contact_phone || '—') + '</td>' +
         '<td><span style="display:flex;gap:4px;flex-wrap:wrap">' +
           (pendIds.length ? '<button class="btn tiny ok" data-pgroup="' + esc(p0.code) + '" data-ids="' + pendIds.join(',') + '">✓ 通过（' + pendIds.length + '）</button>' : '') +
-          '<button class="btn tiny secondary" data-edit2="' + leader.id + '" data-editcol="2">编辑选手</button>' +
-          editPartnerBtn +
+          '<button class="btn tiny secondary" data-edit2="' + leader.id + '" data-editmode="row" data-editcol="2">编辑' + esc(partnerFirst ? partnerSpec.name : leader.name) + '</button>' +
+          (partnerSpec ? '<button class="btn tiny secondary" data-edit2="' + (m.partnerEntry ? m.partnerEntry.id : leader.id) + '" data-editmode="' + (m.partnerEntry ? 'row' : 'partner') + '" data-editcol="3">编辑' + esc(partnerFirst ? leader.name : partnerSpec.name) + '</button>' : '') +
         '</span></td></tr>';
     });
     html += '</tbody></table></div>';
@@ -248,6 +262,7 @@ function renderEntries() {
           (r.review_note ? '<br><small class="muted">' + esc(r.review_note) + '</small>' : '') + '</td>' +
         '<td class="muted">' + esc(r.contact_phone || '—') + '</td>' +
         '<td>' + esc(pv) +
+          (isDbl && r.partner ? ' ' + genderTag(r.partner_gender) : '') +
           (isDbl && r.partner_unit ? ' <small class="muted">（' + esc(r.partner_unit) + '）</small>' : '') + '</td>' +
         '<td class="muted">' + esc((r.created_at || '').slice(5, 16)) + '</td>' +
         '<td><span style="display:flex;gap:4px">' +
@@ -285,12 +300,14 @@ function renderReview() {
 
 document.getElementById('rv-projects').addEventListener('click', function (e) {
   var ed = e.target.closest('[data-edit]');
-  if (ed) { openRegEdit(parseInt(ed.dataset.edit, 10), ed); return; }
+  if (ed) { openRegEdit(parseInt(ed.dataset.edit, 10), ed, ed.dataset.editmode || 'row'); return; }
+  var edp = e.target.closest('[data-editp]');
+  if (edp) { openRegEdit(parseInt(edp.dataset.editp, 10), edp, edp.dataset.editmode || 'row'); return; }
   var ed2 = e.target.closest('button[data-edit2]');
   if (ed2) {
     var col = ed2.dataset.editcol || '2';
     var td = ed2.closest('tr').querySelector('td:nth-child(' + col + ')');
-    openRegEdit(parseInt(ed2.dataset.edit2, 10), td);
+    openRegEdit(parseInt(ed2.dataset.edit2, 10), td, ed2.dataset.editmode || 'row');
     return;
   }
   var b = e.target.closest('button[data-act]');

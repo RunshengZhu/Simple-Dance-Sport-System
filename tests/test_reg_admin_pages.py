@@ -126,6 +126,32 @@ def test_admin_update_registration_fields(env):
     assert "性别=女" in a["detail"], a
 
 
+def test_partner_gender_completion(env):
+    """R173h 只作为舞伴被填报（无自己的行）：主报行 partner_gender 可由管理员补录。"""
+    cid = env["cid"]
+    req("POST", "/api/events/%d/registrations/settings" % cid,
+        json={"reg_open": True, "reg_modes": ["individual"], "reg_note": "", "reg_unit_code": "",
+              "ind_fields": {"gender": "required", "unit": "hidden"}}, role="admin")
+    # 女选手填报男舞伴（舞伴未自行报名），表单选填舞伴性别
+    r = req("POST", "/api/public/events/%d/register" % cid, json={
+        "mode": "individual", "contact_name": "女伴主", "contact_phone": "13900770003",
+        "members": [{"name": "女伴主", "gender": "女", "phone": "13900770003",
+                     "partner": "被填报男伴", "partner_gender": "", "projects": ["1"]}]})
+    assert r.status_code == 200, r.text
+    rid = db_module.rows(db_module.get_db().execute(
+        "SELECT id FROM registrations WHERE name='女伴主'"))[0]["id"]
+    row = db_module.rowdict(db_module.get_db().execute(
+        "SELECT partner, partner_gender FROM registrations WHERE id=?", (rid,)).fetchone())
+    assert row["partner"] == "被填报男伴" and row["partner_gender"] == "", row
+    # 管理员补录舞伴性别
+    r = req("POST", "/api/events/%d/registrations/%d/update" % (cid, rid),
+            json={"partner_gender": "男"}, role="admin")
+    assert r.status_code == 200, r.text
+    row = db_module.rowdict(db_module.get_db().execute(
+        "SELECT partner_gender FROM registrations WHERE id=?", (rid,)).fetchone())
+    assert row["partner_gender"] == "男", row
+
+
 def test_overview_reg_counts(env):
     """R173d 总览报名计数与实际报名一致（不再错用正式名单表）。"""
     cid = env["cid"]
