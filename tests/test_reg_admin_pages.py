@@ -93,7 +93,37 @@ def test_review_page_renders_project_roster_data(env):
     assert d["rows"] and d["rows"][0]["projects"] == "1"
     assert "1" in d["pnames"], d["pnames"]
     html = req("GET", "/events/%d/registrations/review" % cid, role="admin").text
-    assert "按项目分组" in html
+    assert "总表（去重）" in html and "rv-view-switch" in html
+
+
+def test_admin_update_registration_fields(env):
+    """R173f 管理员就地修正基础信息：性别/单位/身份可改，非法性别被拒，改动进审计。"""
+    cid = env["cid"]
+    req("POST", "/api/events/%d/registrations/settings" % cid,
+        json={"reg_open": True, "reg_modes": ["individual"], "reg_note": "", "reg_unit_code": "",
+              "ind_fields": {"gender": "hidden", "unit": "hidden"}}, role="admin")
+    r = req("POST", "/api/public/events/%d/register" % cid, json={
+        "mode": "individual", "contact_name": "补录员", "contact_phone": "13900770002",
+        "members": [{"name": "补录员", "phone": "13900770002", "projects": ["1"]}]})
+    assert r.status_code == 200, r.text
+    rid = db_module.rows(db_module.get_db().execute(
+        "SELECT id FROM registrations WHERE name='补录员'"))[0]["id"]
+    # 非法性别 400
+    r = req("POST", "/api/events/%d/registrations/%d/update" % (cid, rid),
+            json={"gender": "其他"}, role="admin")
+    assert r.status_code == 400, r.text
+    # 正常补录
+    r = req("POST", "/api/events/%d/registrations/%d/update" % (cid, rid),
+            json={"gender": "女", "unit_self": "北交大", "role": "新生"}, role="admin")
+    assert r.status_code == 200, r.text
+    row = db_module.rowdict(db_module.get_db().execute(
+        "SELECT gender, unit_self, role, status FROM registrations WHERE id=?", (rid,)).fetchone())
+    assert row["gender"] == "女" and row["unit_self"] == "北交大" and row["role"] == "新生", row
+    assert row["status"] == "pending", "只改资料不动审核状态"
+    # 审计留痕
+    a = db_module.rows(db_module.get_db().execute(
+        "SELECT action, detail FROM audit_log WHERE action='reg_edit' ORDER BY id DESC LIMIT 1"))[0]
+    assert "性别=女" in a["detail"], a
 
 
 def test_overview_reg_counts(env):

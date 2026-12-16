@@ -6239,6 +6239,44 @@ async def api_registrations_settings(competition_id: int, request: Request = Non
     return {"ok": True}
 
 
+@app.post("/api/events/{competition_id}/registrations/{reg_id}/update")
+async def api_registration_update(competition_id: int, reg_id: int, request: Request = None):
+    """R173f 管理员修正报名基础信息（性别/单位/身份/舞伴单位/舞伴身份）。
+
+    场景：性别必填启用前的存量条目缺性别，总表双人排序（男前女后）需要管理员
+    就地补录。只改资料，不动审核状态；全部变更写审计。"""
+    s = require_admin(request)
+    ca = _compadmin(request)
+    if ca and ca["comp_id"] != competition_id:
+        raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
+    body = await request.json()
+    conn = db.get_db()
+    row = db.rowdict(conn.execute(
+        "SELECT id, name FROM registrations WHERE competition_id=? AND id=?",
+        (competition_id, reg_id)).fetchone())
+    if not row:
+        raise HTTPException(status_code=404, detail="报名条目不存在")
+    sets, vals, labels = [], [], []
+    if "gender" in body:
+        v = str(body["gender"] or "").strip()
+        if v not in ("男", "女", ""):
+            raise HTTPException(status_code=400, detail="性别须为 男/女")
+        sets.append("gender=?"); vals.append(v); labels.append("性别=%s" % (v or "未填"))
+    for k, label in (("unit_self", "单位"), ("role", "身份"),
+                     ("partner_unit", "舞伴单位"), ("partner_role", "舞伴身份")):
+        if k in body:
+            sets.append(k + "=?"); vals.append(str(body[k] or "").strip()[:20])
+            labels.append("%s=%s" % (label, str(body[k] or "").strip() or "清空"))
+    if not sets:
+        raise HTTPException(status_code=400, detail="没有要修改的字段")
+    vals.extend([competition_id, reg_id])
+    conn.execute("UPDATE registrations SET " + ",".join(sets) + " WHERE competition_id=? AND id=?", vals)
+    conn.commit()
+    _audit(_actor_name(s), "reg_edit", "comp:{0}:reg:{1}".format(competition_id, reg_id),
+           "{0}（#{1}）：{2}".format(row["name"], reg_id, "；".join(labels)), _client_ip(request))
+    return {"ok": True, "updated": len(sets)}
+
+
 @app.post("/api/events/{competition_id}/registrations/review")
 async def api_registrations_review(competition_id: int, request: Request = None):
     s = require_admin(request)
