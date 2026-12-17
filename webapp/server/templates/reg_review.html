@@ -8,13 +8,19 @@
 {% block nav %}{% endblock %}
 {% block content %}
 {{ bar(comp, 'registrations') }}
-{{ head(comp, tab, '按项目查看全部报名名单') }}
+{{ head(comp, tab, '总表 · 名单 · 审核') }}
 
-<div class="card" id="rv-summary">
-  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-    <b>审核总览</b>
-    <span id="rv-chips" class="muted">加载中…</span>
-    <span style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+<div class="rv-stats" id="rv-stats"></div>
+
+<div class="card rv-toolbar">
+  <div class="rv-tools-row">
+    <input id="rv-search" placeholder="搜项目名称 / 编号 / 舞种 / 类别">
+    <span class="rv-chiprow" id="rv-cat"></span>
+    <span class="rv-chiprow" id="rv-pform"></span>
+  </div>
+  <div class="rv-tools-row">
+    <span class="rv-chiprow" id="rv-projchips"></span>
+    <span style="margin-left:auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <span class="rv-view-switch" id="rv-view-switch">
         <button type="button" class="btn small" data-view="master">总表（去重）</button>
         <button type="button" class="btn small secondary" data-view="entries">逐条明细</button>
@@ -23,7 +29,6 @@
       <label class="switch-line"><input type="checkbox" id="rv-hide-rejected"> 隐藏未通过</label>
     </span>
   </div>
-  <p class="muted" style="margin:6px 0 0">「总表」按 项目×搭档组合 去重——互报两条合并为一行，双人组合男前女后（性别缺失时按提交顺序并标「性别?」，点姓名即可补录）；「逐条明细」列出每条报名原文。点击姓名或「编辑」可修正性别/单位/身份等基础信息（存量缺性别的条目在此补录）。</p>
 </div>
 
 <div id="rv-projects"><div class="card muted">加载中…</div></div>
@@ -32,6 +37,8 @@
 {% include "_reg_admin_common.html" %}
 
 var VIEW = 'master';
+var ST = { q: '', cat: 'all', pform: 'all', proj: null };
+
 document.getElementById('rv-view-switch').addEventListener('click', function (e) {
   var b = e.target.closest('button[data-view]');
   if (!b) return;
@@ -43,6 +50,37 @@ document.getElementById('rv-view-switch').addEventListener('click', function (e)
 });
 document.getElementById('rv-only-pend').onchange = renderReview;
 document.getElementById('rv-hide-rejected').onchange = renderReview;
+document.getElementById('rv-search').oninput = function () { ST.q = this.value.trim().toLowerCase(); renderProjects(); };
+
+/* 舞种大类（与报名页同口径） */
+function catOfText(t) {
+  t = String(t || '');
+  if (/平四|慢三|快三|慢四|吉特巴|交谊舞/.test(t)) return '交谊舞';
+  if (/华尔兹|探戈|狐步|快步|维也纳|标准舞|摩登/.test(t)) return '摩登';
+  if (/伦巴|恰恰|牛仔|捷舞|桑巴|斗牛|拉丁/.test(t)) return '拉丁';
+  return null;
+}
+function catsOf(p) {
+  var out = [];
+  /* R174 舞种名带前缀（如「交谊舞平四」「标准舞华尔兹」）也能归类——
+     舞种关键词包含匹配 + 项目名/类别兜底 */
+  var texts = (p.dances || []).concat([p.name || '', p.category || '']);
+  texts.forEach(function (t) {
+    var c = catOfText(t);
+    if (c && out.indexOf(c) < 0) out.push(c);
+  });
+  return out.length ? out : ['未标注'];
+}
+function projMatch(p) {
+  if (ST.cat !== 'all' && catsOf(p).indexOf(ST.cat) < 0) return false;
+  if (ST.pform !== 'all' && p.pform !== ST.pform) return false;
+  if (ST.q) {
+    var hay = (p.name + ' ' + p.code + ' ' + (p.dances || []).join(' ') + ' ' + (p.category || '') + ' ' + (p.note || '')).toLowerCase();
+    if (hay.indexOf(ST.q) < 0) return false;
+  }
+  if (ST.proj !== null && ST.proj !== p.code) return false;
+  return true;
+}
 
 function normName(s) { return String(s || '').replace(/[\s\u3000]+/g, ''); }
 function rowSortKey(r) {
@@ -57,12 +95,10 @@ function fmtTeam(r) {
 function genderTag(g) {
   if (g === '男') return '<span class="tag">男</span>';
   if (g === '女') return '<span class="tag">女</span>';
-  return '<span class="tag warn" title="性别缺失——双人项目总表按男前女后排序，请点姓名补录">性别?</span>';
+  return '<span class="tag warn" title="性别缺失——双人项目总表按男前女后排序，请编辑补录">缺性别</span>';
 }
 
-/* —— 就地编辑基础信息。R173h 两种目标：
-   row：选手本人（有报名行）→ gender/unit_self/role；
-   partner：只作为舞伴被填报（无自己的行）→ 主报行的 partner_gender/partner_unit/partner_role */
+/* —— 就地编辑：row=选手本人字段；partner=只被填报的舞伴（存主报行 partner_* 字段）—— */
 var ROW_FIELDS = [
   {k: 'gender', label: '性别', type: 'gender'},
   {k: 'unit_self', label: '单位', type: 'text'},
@@ -109,7 +145,7 @@ function openRegEdit(rid, anchorEl, mode) {
   };
 }
 
-/* —— 总表（去重）：按 项目×搭档组合 合并，组内男前女后 —— */
+/* —— 总表分组：按 项目×搭档组合 去重，组内男前女后 —— */
 function masterGroups(projectCode, onlyPend, pform0) {
   var rs = DATA.rows.filter(function (r) {
     if (r.status === 'rejected') return false;
@@ -123,7 +159,6 @@ function masterGroups(projectCode, onlyPend, pform0) {
   });
   var out = Object.keys(groups).map(function (k) {
     var g = groups[k];
-    /* 组内排序：男前女后（性别缺失排最后——提示管理员补录），同性别按最早提交 */
     var ordered = g.slice().sort(function (x, y) {
       var gx = x.gender === '男' ? 0 : (x.gender === '女' ? 1 : 2);
       var gy = y.gender === '男' ? 0 : (y.gender === '女' ? 1 : 2);
@@ -154,59 +189,67 @@ function groupStatusChips(g) {
   return parts.join(' ');
 }
 
+function personSlot(name, g, edit) {
+  return '<b>' + esc(name) + '</b> ' + genderTag(g) +
+    (edit ? ' <button type="button" class="btn tiny secondary" data-editp="' + edit.rid + '" data-editmode="' + edit.mode + '" title="编辑基础信息">编辑</button>' : '');
+}
+
 function renderMaster() {
   var onlyPend = document.getElementById('rv-only-pend').checked;
+  var hideRej = document.getElementById('rv-hide-rejected').checked;
   var wrap = document.getElementById('rv-projects');
   var html = '';
-  var emptyProjs = [];
+  var shown = 0, emptyProjs = [];
   DATA.projects.forEach(function (p0) {
-    var groups = masterGroups(p0.code, onlyPend, p0.pform);
+    if (!projMatch(p0)) return;
     var hasAny = DATA.rows.some(function (r) {
       return r.status !== 'rejected' && (r.projects || '').split(',').indexOf(p0.code) > -1;
     });
+    var groups = masterGroups(p0.code, onlyPend, p0.pform);
     if (!groups.length) {
       if (!hasAny) emptyProjs.push(esc(p0.name));
       return;
     }
+    shown += 1;
     var isGroup = p0.pform === 'group';
-    html += '<div class="card rv-sec">' +
-      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">' +
+    var pendAll = groups.reduce(function (n, m) { return n + m.pend.length; }, 0);
+    html += '<div class="card rv-sec" data-pcode="' + esc(p0.code) + '">' +
+      '<div class="rv-sec-head">' +
         '<b>' + esc(p0.code) + ' · ' + esc(p0.name) + '</b>' +
         (p0.pform === 'double' ? '<span class="tag">双人</span>' : p0.pform === 'single' ? '<span class="tag">单人</span>' : p0.pform === 'group' ? '<span class="tag acc">集体</span>' : '') +
-        ((p0.dances || []).length ? '<span class="muted">舞种 ' + esc(p0.dances.join('、')) + '</span>' : '') +
-        '<span class="tag gray">' + (isGroup ? '队伍' : '组合') + ' ' + groups.length + '</span>' +
+        (catsOf(p0).indexOf('未标注') < 0 ? '<span class="tag gray">' + esc(catsOf(p0).join('/')) + '</span>' : '') +
+        ((p0.dances || []).length ? '<span class="muted">' + esc(p0.dances.join('、')) + '</span>' : '') +
+        '<span class="tag gray">组合 ' + groups.length + '</span>' +
+        (pendAll ? '<span class="tag warn">待审 ' + pendAll + '</span>' : '') +
+        (ST.proj === p0.code ? '<button type="button" class="btn tiny secondary" data-clearproj="1">显示全部项目</button>' : '') +
       '</div>';
     html += '<table class="rv-table"><thead><tr><th>状态</th><th>' + (isGroup ? '队伍（领队）' : '选手') + '</th><th>' + (isGroup ? '队员' : '舞伴') + '</th><th>联系</th><th>操作</th></tr></thead><tbody>';
     groups.forEach(function (m) {
       var leader = m.leader;
       var pendIds = m.pend.map(function (r) { return r.id; });
-      /* R173h 总表双人男前女后：领队为女且舞伴性别为男 → 舞伴排前（显示口径；
-         编入背号归属仍以条目为准）。每个显示位各带编辑入口——舞伴未报名时
-         编辑其 partner_* 资料存在主报行 */
+      /* 男前女后（显示口径；编入背号归属仍按条目）。编辑入口每人一个（操作列） */
       var partnerFirst = leader.gender === '女' && m.partnerGender === '男';
-      function slot(spec) {
-        var mode = (spec.edit && spec.edit.mode) || 'row';
-        return '<b>' + esc(spec.name) + '</b> ' + genderTag(spec.gender) +
-          (spec.edit ? ' <span class="btn tiny secondary" data-editp="' + spec.edit.rid + '" data-editmode="' + mode + '" style="cursor:pointer" title="编辑基础信息">✏️</span>' : '');
-      }
       var leaderSpec = {name: leader.name, gender: leader.gender, edit: {rid: leader.id, mode: 'row'}};
       var partnerSpec = m.partnerName
         ? {name: m.partnerName, gender: m.partnerGender,
            edit: m.partnerEntry ? {rid: m.partnerEntry.id, mode: 'row'} : {rid: leader.id, mode: 'partner'}}
         : null;
-      var c1 = partnerFirst ? slot(partnerSpec) : slot(leaderSpec);
-      var c2 = partnerFirst ? slot(leaderSpec) : (partnerSpec ? slot(partnerSpec) : '—');
-      var chipMerge = m.g.length > 1 ? ' <span class="tag" title="多条报名合并为一行（互报/重复）">' + m.g.length + ' 条合一</span>' : '';
+      var c1 = partnerFirst ? personSlot(partnerSpec.name, partnerSpec.gender, partnerSpec.edit) : personSlot(leader.name, leader.gender, leaderSpec.edit);
+      var c2 = partnerFirst ? personSlot(leader.name, leader.gender, leaderSpec.edit)
+                            : (partnerSpec ? personSlot(partnerSpec.name, partnerSpec.gender, partnerSpec.edit) : (isGroup ? (function () {
+                                  var teams = m.g.map(function (r) { return fmtTeam(r); }).filter(Boolean).join('；');
+                                  return teams ? esc(teams) : '—'; })() : '—'));
       html += '<tr>' +
         '<td>' + groupStatusChips(m.g) + '</td>' +
-        '<td>' + c1 + chipMerge +
+        '<td>' + c1 +
+          (m.g.length > 1 ? ' <span class="tag" title="多条报名合并为一行（互报/重复）">' + m.g.length + ' 条合一</span>' : '') +
           (m.pend.length && leader.review_note ? '<br><small class="muted">' + esc(leader.review_note) + '</small>' : '') + '</td>' +
         '<td>' + c2 + '</td>' +
         '<td class="muted">' + esc(leader.contact_phone || '—') + '</td>' +
         '<td><span style="display:flex;gap:4px;flex-wrap:wrap">' +
-          (pendIds.length ? '<button class="btn tiny ok" data-pgroup="' + esc(p0.code) + '" data-ids="' + pendIds.join(',') + '">✓ 通过（' + pendIds.length + '）</button>' : '') +
-          '<button class="btn tiny secondary" data-edit2="' + leader.id + '" data-editmode="row" data-editcol="2">编辑' + esc(partnerFirst ? partnerSpec.name : leader.name) + '</button>' +
-          (partnerSpec ? '<button class="btn tiny secondary" data-edit2="' + (m.partnerEntry ? m.partnerEntry.id : leader.id) + '" data-editmode="' + (m.partnerEntry ? 'row' : 'partner') + '" data-editcol="3">编辑' + esc(partnerFirst ? leader.name : partnerSpec.name) + '</button>' : '') +
+          (pendIds.length ? '<button class="btn tiny ok" data-pgroup="' + esc(p0.code) + '" data-ids="' + pendIds.join(',') + '">通过（' + pendIds.length + '）</button>' : '') +
+          '<button class="btn tiny secondary" data-edit2="' + leader.id + '" data-editmode="row" data-editcol="2">编辑</button>' +
+          (partnerSpec ? '<button class="btn tiny secondary" data-edit2="' + partnerSpec.edit.rid + '" data-editmode="' + partnerSpec.edit.mode + '" data-editcol="3">编辑舞伴</button>' : '') +
         '</span></td></tr>';
     });
     html += '</tbody></table></div>';
@@ -218,15 +261,15 @@ function renderMaster() {
   wrap.innerHTML = html;
 }
 
-/* —— 逐条明细：每条报名原文 —— */
 function renderEntries() {
   var onlyPend = document.getElementById('rv-only-pend').checked;
   var hideRej = document.getElementById('rv-hide-rejected').checked;
   var rows = DATA.rows;
   var wrap = document.getElementById('rv-projects');
   var html = '';
-  var emptyProjs = [];
+  var shown = 0, emptyProjs = [];
   DATA.projects.forEach(function (p0) {
+    if (!projMatch(p0)) return;
     var rs = rows.filter(function (r) { return (r.projects || '').split(',').indexOf(p0.code) > -1; });
     if (onlyPend) rs = rs.filter(function (r) { return r.status === 'pending'; });
     if (hideRej) rs = rs.filter(function (r) { return r.status !== 'rejected'; });
@@ -234,27 +277,26 @@ function renderEntries() {
       if (!rows.some(function (r) { return (r.projects || '').split(',').indexOf(p0.code) > -1; })) emptyProjs.push(esc(p0.name));
       return;
     }
+    shown += 1;
     rs.sort(function (a, b) { return rowSortKey(a) - rowSortKey(b) || a.id - b.id; });
     var pend = rs.filter(function (r) { return r.status === 'pending'; });
     var pendIds = pend.map(function (r) { return r.id; });
+    var isDbl = p0.pform === 'double', isGrp = p0.pform === 'group';
     html += '<div class="card rv-sec" data-pcode="' + esc(p0.code) + '">' +
-      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">' +
+      '<div class="rv-sec-head">' +
         '<b>' + esc(p0.code) + ' · ' + esc(p0.name) + '</b>' +
-        (p0.pform === 'group' ? '<span class="tag acc">集体</span>' : p0.pform === 'single' ? '<span class="tag">单人</span>' : p0.pform === 'double' ? '<span class="tag">双人</span>' : '') +
-        ((p0.dances || []).length ? '<span class="muted">舞种 ' + esc(p0.dances.join('、')) + '</span>' : '') +
+        (isDbl ? '<span class="tag">双人</span>' : p0.pform === 'single' ? '<span class="tag">单人</span>' : isGrp ? '<span class="tag acc">集体</span>' : '') +
+        (catsOf(p0).indexOf('未标注') < 0 ? '<span class="tag gray">' + esc(catsOf(p0).join('/')) + '</span>' : '') +
+        ((p0.dances || []).length ? '<span class="muted">' + esc(p0.dances.join('、')) + '</span>' : '') +
         '<span class="tag gray">报名 ' + rs.length + '</span>' +
-        (pend.length ? '<span class="tag warn">待审 ' + pend.length + '</span>' : '<span class="tag ok">无待审</span>') +
-        '<span style="margin-left:auto">' +
-          (pendIds.length ? '<button class="btn small ok" data-pall="' + esc(p0.code) + '">✓ 全部通过（' + pendIds.length + '）</button>' : '') +
-        '</span></div>';
-    var isDbl = p0.pform === 'double';
-    var isGrp = p0.pform === 'group';
-    html += '<table class="rv-table"><thead><tr><th>状态</th><th>选手</th><th>联系</th><th>' + (isGrp ? '队员' : '舞伴 / 队员') + '</th><th>提交时间</th><th>操作</th></tr></thead><tbody>';
+        (pend.length ? '<span class="tag warn">待审 ' + pend.length + '</span>' : '') +
+        (ST.proj === p0.code ? '<button type="button" class="btn tiny secondary" data-clearproj="1">显示全部项目</button>' : '') +
+      '</div>';
+    html += '<table class="rv-table"><thead><tr><th>状态</th><th>选手</th><th>联系</th><th>' + (isGrp ? '队员' : '舞伴') + '</th><th>提交时间</th><th>操作</th></tr></thead><tbody>';
     rs.forEach(function (r) {
       var cf = DATA.conflicts && DATA.conflicts[String(r.id)];
       var team = fmtTeam(r);
       var dim = r.status === 'rejected' ? ' class="muted"' : '';
-      /* R173g 非双人项目不显示舞伴（单人/集体行的 partner 列恒空） */
       var pv = isDbl ? (r.partner || '—') : (isGrp ? (team || '—') : '—');
       html += '<tr' + dim + '>' +
         '<td>' + ST_TAG[r.status] + (cf ? ' ' + cf.types.map(function (x) { return CONFLICT_TAG[x] || ''; }).join(' ') : '') + '</td>' +
@@ -265,10 +307,10 @@ function renderEntries() {
           (isDbl && r.partner ? ' ' + genderTag(r.partner_gender) : '') +
           (isDbl && r.partner_unit ? ' <small class="muted">（' + esc(r.partner_unit) + '）</small>' : '') + '</td>' +
         '<td class="muted">' + esc((r.created_at || '').slice(5, 16)) + '</td>' +
-        '<td><span style="display:flex;gap:4px">' +
+        '<td><span style="display:flex;gap:4px;flex-wrap:wrap">' +
           (r.status !== 'approved' && r.status !== 'imported' ? '<button class="btn tiny ok" data-rid="' + r.id + '" data-act="approve">通过</button>' : '') +
           (r.status !== 'rejected' && r.status !== 'imported' ? '<button class="btn tiny danger" data-rid="' + r.id + '" data-act="reject">驳回</button>' : '') +
-          '<button class="btn tiny secondary" data-edit2="' + r.id + '">编辑</button>' +
+          '<button class="btn tiny secondary" data-edit2="' + r.id + '" data-editmode="row" data-editcol="2">编辑</button>' +
         '</span></td></tr>';
     });
     html += '</tbody></table></div>';
@@ -280,27 +322,90 @@ function renderEntries() {
   wrap.innerHTML = html;
 }
 
-function renderReview() {
-  var nPend = DATA.rows.filter(function (r) { return r.status === 'pending'; }).length;
-  var nOk = DATA.rows.filter(function (r) { return r.status === 'approved'; }).length;
-  var nIn = DATA.rows.filter(function (r) { return r.status === 'imported'; }).length;
-  var nRej = DATA.rows.filter(function (r) { return r.status === 'rejected'; }).length;
-  var conflictN = conflictEntries().length;   /* R173e 互报不计入冲突 */
-  var nNoGender = DATA.rows.filter(function (r) { return r.status !== 'rejected' && r.gender !== '男' && r.gender !== '女'; }).length;
-  document.getElementById('rv-chips').innerHTML =
-    '<span class="tag warn">待审核 ' + nPend + '</span> ' +
-    '<span class="tag ok">已通过 ' + nOk + '</span> ' +
-    '<span class="tag acc">已编入 ' + nIn + '</span> ' +
-    '<span class="tag gray">未通过 ' + nRej + '</span>' +
-    (conflictN ? ' <span class="tag warn">⚠️ 冲突条目 ' + conflictN + '</span>' : '') +
-    (nNoGender ? ' <span class="tag warn">性别缺失 ' + nNoGender + '（点姓名补录）</span>' : '');
+/* —— 显著统计带 + 项目统计 chips + 筛选 chips —— */
+function renderStats() {
+  var rows = DATA.rows;
+  var nPend = rows.filter(function (r) { return r.status === 'pending'; }).length;
+  var nOk = rows.filter(function (r) { return r.status === 'approved'; }).length;
+  var nIn = rows.filter(function (r) { return r.status === 'imported'; }).length;
+  var nRej = rows.filter(function (r) { return r.status === 'rejected'; }).length;
+  var players = {};
+  rows.forEach(function (r) {
+    if (r.status !== 'rejected') players[normName(r.name) + '|' + normName(r.contact_phone)] = 1;
+  });
+  var conflictN = conflictEntries().length;
+  var nNoGender = rows.filter(function (r) { return r.status !== 'rejected' && r.gender !== '男' && r.gender !== '女'; }).length;
+  document.getElementById('rv-stats').innerHTML =
+    '<div class="rv-stat-big"><b>' + rows.length + '</b><span>报名条目</span></div>' +
+    '<div class="rv-stat-big"><b>' + Object.keys(players).length + '</b><span>选手</span></div>' +
+    '<div class="rv-stat-big' + (nPend ? ' warn' : '') + '"><b>' + nPend + '</b><span>待审核</span></div>' +
+    '<div class="rv-stat-big"><b>' + nOk + '</b><span>已通过</span></div>' +
+    '<div class="rv-stat-big"><b>' + nIn + '</b><span>已编入</span></div>' +
+    '<div class="rv-stat-big muted"><b>' + nRej + '</b><span>未通过</span></div>' +
+    (conflictN ? '<div class="rv-stat-big warn"><b>' + conflictN + '</b><span>冲突条目</span></div>' : '') +
+    (nNoGender ? '<div class="rv-stat-big warn"><b>' + nNoGender + '</b><span>缺性别（编辑补录）</span></div>' : '');
 
+  /* 大类 chips */
+  var cats = [];
+  DATA.projects.forEach(function (p0) { catsOf(p0).forEach(function (c) { if (cats.indexOf(c) < 0) cats.push(c); }); });
+  var catHtml = '<span class="rv-flabel">大类</span>';
+  ['all'].concat(cats).forEach(function (c) {
+    var label = c === 'all' ? '全部' : c;
+    catHtml += '<button type="button" class="rv-chip' + (ST.cat === c ? ' on' : '') + '" data-cat="' + esc(c) + '">' + esc(label) + '</button>';
+  });
+  document.getElementById('rv-cat').innerHTML = catHtml;
+  /* 形式 chips */
+  var pfHtml = '<span class="rv-flabel">形式</span>';
+  [['all', '全部'], ['single', '单人'], ['double', '双人'], ['group', '集体']].forEach(function (t) {
+    pfHtml += '<button type="button" class="rv-chip' + (ST.pform === t[0] ? ' on' : '') + '" data-pform="' + t[0] + '">' + t[1] + '</button>';
+  });
+  document.getElementById('rv-pform').innerHTML = pfHtml;
+  /* 项目统计 chips（显著位置：编号 名称 + 报名数 + 待审数；点击只看该项目） */
+  var chipHtml = '<span class="rv-flabel">项目</span>' +
+    '<button type="button" class="rv-pchip' + (ST.proj === null ? ' on' : '') + '" data-proj="">全部</button>';
+  DATA.projects.forEach(function (p0) {
+    var n = DATA.stats[p0.code] || 0;
+    var pend = DATA.rows.filter(function (r) {
+      return r.status === 'pending' && (r.projects || '').split(',').indexOf(p0.code) > -1;
+    }).length;
+    chipHtml += '<button type="button" class="rv-pchip' + (ST.proj === p0.code ? ' on' : '') + (n ? '' : ' zero') + '" data-proj="' + esc(p0.code) + '" title="' + esc(p0.name) + '">' +
+      '<span class="rv-pchip-code">' + esc(p0.code) + '</span> ' + esc(p0.name) +
+      '<b>' + n + '</b>' + (pend ? '<span class="tag warn">' + pend + '</span>' : '') + '</button>';
+  });
+  document.getElementById('rv-projchips').innerHTML = chipHtml;
+}
+
+document.getElementById('rv-cat').addEventListener('click', function (e) {
+  var b = e.target.closest('button[data-cat]');
+  if (!b) return;
+  ST.cat = b.dataset.cat;
+  renderStats();
+  renderProjects();
+});
+document.getElementById('rv-pform').addEventListener('click', function (e) {
+  var b = e.target.closest('button[data-pform]');
+  if (!b) return;
+  ST.pform = b.dataset.pform;
+  renderStats();
+  renderProjects();
+});
+document.getElementById('rv-projchips').addEventListener('click', function (e) {
+  var b = e.target.closest('button[data-proj]');
+  if (!b) return;
+  ST.proj = b.dataset.proj === '' ? null : b.dataset.proj;
+  renderStats();
+  renderProjects();
+});
+function renderProjects() {
   if (VIEW === 'master') renderMaster(); else renderEntries();
 }
 
+function renderReview() {
+  renderStats();
+  renderProjects();
+}
+
 document.getElementById('rv-projects').addEventListener('click', function (e) {
-  var ed = e.target.closest('[data-edit]');
-  if (ed) { openRegEdit(parseInt(ed.dataset.edit, 10), ed, ed.dataset.editmode || 'row'); return; }
   var edp = e.target.closest('[data-editp]');
   if (edp) { openRegEdit(parseInt(edp.dataset.editp, 10), edp, edp.dataset.editmode || 'row'); return; }
   var ed2 = e.target.closest('button[data-edit2]');
@@ -310,11 +415,12 @@ document.getElementById('rv-projects').addEventListener('click', function (e) {
     openRegEdit(parseInt(ed2.dataset.edit2, 10), td, ed2.dataset.editmode || 'row');
     return;
   }
+  var cp = e.target.closest('button[data-clearproj]');
+  if (cp) { ST.proj = null; renderStats(); renderProjects(); return; }
   var b = e.target.closest('button[data-act]');
   if (b) { review([parseInt(b.dataset.rid, 10)], b.dataset.act); return; }
   var all = e.target.closest('button[data-pall]');
   if (all) {
-    /* 收集该项目全部待审核行 id（以 DATA 为准，不依赖 DOM 过滤态） */
     var pcode = all.dataset.pall;
     var pendIds = DATA.rows
       .filter(function (r) { return r.status === 'pending' && (r.projects || '').split(',').indexOf(pcode) > -1; })

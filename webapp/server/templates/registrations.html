@@ -67,7 +67,7 @@
       <option value="approved">已通过</option>
       <option value="rejected">未通过</option>
       <option value="imported">已编入名单</option>
-      <option value="conflict">⚠️ 有冲突</option>
+      <option value="conflict">有冲突</option>
     </select>
     <input id="r-search" placeholder="搜姓名/单位/提交码">
     <a class="btn small secondary" id="r-export" href="/api/events/{{ comp.id }}/registrations/export" download>导出 CSV</a>
@@ -300,7 +300,7 @@ function paintConvertBtn() {
   }
   btn.disabled = false;
   var st = DATA.rows.filter(function (r) { return ids.indexOf(r.id) > -1; }).map(function (r) { return r.status; });
-  if (st.indexOf('pending') > -1) btn.textContent = '✓ 通过并编入名单（' + ids.length + ' 条，含待审核 ' + st.filter(function (s) { return s === 'pending'; }).length + '）';
+  if (st.indexOf('pending') > -1) btn.textContent = '通过并编入名单（' + ids.length + ' 条，含待审核 ' + st.filter(function (s) { return s === 'pending'; }).length + '）';
   else btn.textContent = '编入名单（' + ids.length + ' 条）';
 }
 document.addEventListener('change', function (e) {

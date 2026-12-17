@@ -64,7 +64,8 @@ def test_three_subpages(env):
     assert "报名设置" in r2.text and "报名明细" in r2.text and "reg-admin-tabs" in r2.text
     r3 = req("GET", "/events/%d/registrations/review" % cid, role="admin")
     assert r3.status_code == 200
-    assert "审核总览" in r3.text and "只看待审核" in r3.text and "rv-projects" in r3.text
+    assert "rv-stats" in r3.text and "只看待审核" in r3.text and "rv-projects" in r3.text
+    assert "总表（去重）" in r3.text and "rv-view-switch" in r3.text
 
 
 def test_nav_exact_beats_prefix(env):

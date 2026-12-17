@@ -11,13 +11,20 @@ function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function 
 
 /* R153 项目选择器：list + 舞种明细/类别/集体标记 + 模糊搜索 + 大类/类别 tag 过滤。
    项目多时（40+）搜索与过滤是唯一高效路径——chips 平铺在该场景下不可用。 */
-var DANCE_CATS = {"华尔兹": "摩登", "探戈": "摩登", "狐步": "摩登", "快步": "摩登", "维也纳华尔兹": "摩登",
-                  "伦巴": "拉丁", "恰恰": "拉丁", "牛仔": "拉丁", "桑巴": "拉丁", "斗牛": "拉丁",
-                  "平四": "交谊舞", "慢三": "交谊舞", "快三": "交谊舞", "慢四": "交谊舞", "吉特巴": "交谊舞"};
+function catOfText(t) {
+  t = String(t || '');
+  if (/平四|慢三|快三|慢四|吉特巴|交谊舞/.test(t)) return "交谊舞";
+  if (/华尔兹|探戈|狐步|快步|维也纳|标准舞|摩登/.test(t)) return "摩登";
+  if (/伦巴|恰恰|牛仔|捷舞|桑巴|斗牛|拉丁/.test(t)) return "拉丁";
+  return null;
+}
 function catsOf(p) {
   var out = [];
-  (p.dances || []).forEach(function (d0) {
-    var c = DANCE_CATS[d0];
+  /* R174 舞种名带前缀（如「交谊舞平四」「标准舞华尔兹」）也能归类——
+     舞种关键词包含匹配 + 项目名/类别兜底 */
+  var texts = (p.dances || []).concat([p.name || "", p.category || ""]);
+  texts.forEach(function (t) {
+    var c = catOfText(t);
     if (c && out.indexOf(c) < 0) out.push(c);
   });
   return out.length ? out : ["未标注"];

@@ -1955,3 +1955,35 @@ body.screen main { height: 100vh !important; }
 .rv-sec { margin: 0 0 12px; scroll-margin-top: 150px; }   /* 锚点滚动避开 sticky 双层头 */
 .rv-sec .rv-table { width: 100%; }
 .rv-sec .rv-table td, .rv-sec .rv-table th { padding: 6px 8px; vertical-align: top; }
+
+/* —— R174 审核页重构：显著统计带 + 筛选工具条 + 项目统计 chips —— */
+.rv-stats { display: flex; gap: 12px; margin: 0 0 14px; flex-wrap: wrap; }
+.rv-stat-big { min-width: 92px; padding: 10px 16px; background: var(--card); border: 1px solid var(--line);
+  border-radius: 10px; text-align: center; }
+.rv-stat-big b { display: block; font-size: 1.7rem; line-height: 1.2; }
+.rv-stat-big span { font-size: .85rem; color: var(--muted); }
+.rv-stat-big.warn b { color: var(--acc); }
+.rv-toolbar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.rv-tools-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.rv-tools-row > input { min-width: 260px; }   /* 仅搜索框；checkbox 不受影响 */
+.rv-chiprow { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.rv-flabel { color: var(--muted); font-size: .85rem; margin-right: 2px; }
+.rv-chip { padding: 5px 14px; border-radius: 999px; border: 1.5px solid var(--line-strong);
+  background: var(--card); font-weight: 600; color: var(--ink-soft); }
+.rv-chip.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+.rv-pchip { display: inline-flex; gap: 6px; align-items: center; padding: 5px 12px; border-radius: 999px;
+  border: 1.5px solid var(--line-strong); background: var(--card); font-weight: 600; color: var(--ink-soft); }
+.rv-pchip b { color: var(--acc); }
+.rv-pchip.zero { opacity: .45; }
+.rv-pchip.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+.rv-pchip.on b, .rv-pchip.on .tag { color: #fff; }
+.rv-pchip-code { color: var(--muted); font-weight: 700; }
+.rv-pchip.on .rv-pchip-code { color: rgba(255,255,255,.85); }
+.rv-sec-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+@media (max-width: 640px) {
+  .rv-stat-big { min-width: 72px; padding: 8px 10px; flex: 1 1 30%; }
+  .rv-stat-big b { font-size: 1.3rem; }
+}
+
+.rv-tools-row .switch-line { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rv-tools-row .switch-line input[type="checkbox"] { flex: 0 0 18px; }

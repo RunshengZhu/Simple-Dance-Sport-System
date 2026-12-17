@@ -15,7 +15,7 @@
   <div id="proj-list" style="margin:6px 0">加载中…</div>
 
   <details class="card pj-batch" open>
-    <summary><b>⚡ 批量生成</b> <span class="muted">组别 × 项目模板</span></summary>
+    <summary><b>批量生成</b> <span class="muted">组别 × 项目模板</span></summary>
     <div class="reg-grid">
       <div><label>组别（每行一个，作为项目类别）</label>
         <textarea id="pj-groups" rows="3" placeholder="新人组&#10;标准组">新人组
@@ -34,7 +34,7 @@
   </details>
 
   <details class="pj-single">
-    <summary><b>＋ 单个添加</b>（少量补项时用）</summary>
+    <summary><b>单个添加</b>（少量补项时用）</summary>
     <div class="reg-grid">
       <div><label>项目名称 *</label><input id="pj-name" placeholder="如：新生平四单项"></div>
       <div><label>类别</label><input id="pj-category" list="pj-cat-list" placeholder="新人组 / 标准组 / 高校组…">
@@ -224,7 +224,7 @@ function pjBatchPreview() {
         var name = tpl.name_tpl.replace('{组别}', g);
         lines.push('· ' + name + '（类别 ' + g + ' · ' + (PFORM_LABEL[tpl.pform] || tpl.pform || '形式?') +
                    (tpl.dances.length ? ' · ' + tpl.dances.join('、') : '') + '）' +
-                   (have[name] ? ' ⚠️ 同名已存在（将跳过）' : ''));
+                   (have[name] ? ' 同名已存在（将跳过）' : ''));
       });
     });
     out.innerHTML = lines.map(function (x) { return '<div>' + esc(x) + '</div>'; }).join('');
