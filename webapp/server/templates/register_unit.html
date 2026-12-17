@@ -191,15 +191,16 @@ var NEED_UNIT_CODE = {{ 'true' if reg.unit_code else 'false' }};
     document.querySelectorAll('.member-row').forEach(function (row) {
       var name = row.querySelector('.m-name').value.trim();
       var gender = row.querySelector('.m-gender').value;
-      var projs = Array.prototype.map.call(
-        row.querySelectorAll('.proj-item.on'), function (i0) { return i0.dataset.code; });
+      /* R174 提交以勾选数组为准（tag 筛选切走的项目不丢） */
+      var projs = (row._picked || []).slice();
       if (!name || !projs.length) { okForm = false; }
       if (!gender) okForm = false;
       var partnersMap = {}, firstPartner = '';
-      row.querySelectorAll('.proj-item.on .pp-partner input').forEach(function (i) {
-        var c = i.dataset.code, v = i.value.trim();
+      var partners0 = row._partners || {};
+      projs.forEach(function (c) {
         var p0 = PROJECTS.filter(function (p) { return p.code === c; })[0];
         if (!p0 || p0.pform !== 'double') return;
+        var v = (partners0[c] || '').trim();
         if (!v) { okForm = false; missPartnerNames.push(p0.name); }
         else { partnersMap[c] = v; if (!firstPartner) firstPartner = v; }
       });

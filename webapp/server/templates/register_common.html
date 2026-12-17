@@ -33,10 +33,20 @@ function projPicker(selected, onChange, partnerStore) {
   partnerStore = partnerStore || {};
   var box = el('div', 'proj-picker');
   var search = el('input', 'pp-search');
-  search.placeholder = '🔍 搜项目名称 / 舞种 / 类别 / 说明…';
+  search.placeholder = '搜项目名称 / 舞种 / 类别 / 说明…';
   var bar = el('div', 'pp-filters');
   var count = el('div', 'pp-count');
   var list = el('div', 'pp-list');
+  /* R174 已选摘要条：tag 筛选切走的已选项仍可见、可单独移除 */
+  var selstrip = el('div', 'pp-selstrip');
+  selstrip.addEventListener('click', function (e) {
+    var x = e.target.closest('[data-unsel]');
+    if (!x) return;
+    var i = selected.indexOf(x.dataset.unsel);
+    if (i > -1) selected.splice(i, 1);
+    paint();
+    if (onChange) onChange(selected);
+  });
   var catSel = 'all', katSel = 'all';
   var catSet = [], katSet = [];
   PROJECTS.forEach(function (p) {
@@ -124,15 +134,24 @@ function projPicker(selected, onChange, partnerStore) {
     count.className = 'pp-count';
     count.textContent = '已选 ' + selected.length +
       (MAXP > 0 ? ' / 限报 ' + MAXP : '') + ' · 符合条件 ' + n + ' / 共 ' + PROJECTS.length;
+    /* R174 已选摘要：含被筛选切走的已选项 */
+    selstrip.innerHTML = selected.length
+      ? '<span class="pp-sel-label">已选：</span>' + selected.map(function (code) {
+          var p0 = PROJECTS.filter(function (x) { return x.code === code; })[0];
+          return '<span class="pp-sel-chip">' + esc(p0 ? p0.name : code) +
+            '<button type="button" class="pp-sel-x" data-unsel="' + esc(code) + '" aria-label="移除">×</button></span>';
+        }).join('')
+      : '';
   }
   search.oninput = paint;
   paintFilters();
   paint();
-  if (onChange) box.addEventListener('click', function () { setTimeout(function () { onChange(selected); }, 0); });
   box.appendChild(search);
   box.appendChild(bar);
+  box.appendChild(selstrip);
   box.appendChild(list);
   box.appendChild(count);
+  if (onChange) box.addEventListener('click', function () { setTimeout(function () { onChange(selected); }, 0); });
   return box;
 }
 function pickedProjects(root) {

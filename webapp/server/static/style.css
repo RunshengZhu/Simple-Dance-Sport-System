@@ -1987,3 +1987,12 @@ body.screen main { height: 100vh !important; }
 
 .rv-tools-row .switch-line { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .rv-tools-row .switch-line input[type="checkbox"] { flex: 0 0 18px; }
+
+/* —— R174b 已选摘要条：tag 筛选切走的已选项可见可移除 —— */
+.pp-selstrip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.pp-selstrip:empty { display: none; }
+.pp-sel-label { color: var(--muted); font-size: .85rem; }
+.pp-sel-chip { display: inline-flex; gap: 5px; align-items: center; padding: 3px 10px;
+  border-radius: 999px; background: var(--acc-soft, #fdecea); border: 1px solid var(--acc-line, #e7c8c8);
+  font-size: .85rem; font-weight: 600; }
+.pp-sel-x { border: none; background: none; cursor: pointer; font-weight: 700; padding: 0 2px; color: var(--acc-ink, #8a1f1f); }
