@@ -1052,10 +1052,13 @@ async def roster_page(request: Request, competition_id: int):
         participants.append({"project": code, "name": names.get(code, code),
                              "seq": p["seq"], "people": people, "single": all(
                                  not (x["partner"] or x["partner_unit"]) for x in people)})
+    n_awaiting = conn.execute(
+        "SELECT COUNT(*) c FROM registrations WHERE competition_id=? AND status='approved'",
+        (competition_id,)).fetchone()["c"]
     return templates.TemplateResponse(request, "roster.html", {
         "request": request, "comp": comp, "entries": entries, "judges": judges,
         "project_names": names, "teams": teams, "unit_stats": unit_stats,
-        "participants": participants})
+        "participants": participants, "n_awaiting_convert": n_awaiting})
 
 
 @app.get("/events/{competition_id}/import", response_class=HTMLResponse)
@@ -6321,6 +6324,114 @@ async def api_registration_update(competition_id: int, reg_id: int, request: Req
     return {"ok": True, "updated": len(person_sets) + len(partner_sets), "synced": synced}
 
 
+@app.post("/api/events/{competition_id}/registrations/add")
+async def api_registration_add(competition_id: int, request: Request = None):
+    """R174c 管理员代报 / 现场补录：审核页直接新增报名条目。
+
+    状态直接=已通过（管理员录入即视为有效），随后自动编入同步参赛名单；
+    一项目一行落库；双人项目可带舞伴（舞伴性别选填）。全程审计。"""
+    s = require_admin(request)
+    ca = _compadmin(request)
+    if ca and ca["comp_id"] != competition_id:
+        raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
+    body = await request.json()
+    name = str(body.get("name") or "").strip()
+    gender = str(body.get("gender") or "").strip()
+    phone = str(body.get("phone") or "").strip()
+    partner = str(body.get("partner") or "").strip()
+    partner_gender = str(body.get("partner_gender") or "").strip()
+    projects = []
+    for x in (body.get("projects") or []):
+        x0 = str(x).strip()
+        if x0 and x0 not in projects:
+            projects.append(x0)
+    if not name:
+        raise HTTPException(status_code=400, detail="请填写选手姓名")
+    if gender not in ("男", "女"):
+        raise HTTPException(status_code=400, detail="性别必填（男/女）")
+    if partner_gender and partner_gender not in ("男", "女"):
+        raise HTTPException(status_code=400, detail="舞伴性别须为 男/女")
+    conn = db.get_db()
+    proj_codes = {r["code"] for r in db.rows(conn.execute(
+        "SELECT code FROM projects WHERE competition_id=?", (competition_id,)))}
+    bad = [x for x in projects if x not in proj_codes]
+    if bad:
+        raise HTTPException(status_code=400, detail="项目无效: %s" % ",".join(bad[:3]))
+    if not projects:
+        raise HTTPException(status_code=400, detail="请选择报项")
+    proj_pform = {p0["code"]: p0.get("pform") for p0 in _reg_proj_list(conn, competition_id)}
+    doubles = [x for x in projects if proj_pform.get(x) == "double"]
+    if doubles and not partner:
+        raise HTTPException(status_code=400, detail="双人项目需填写舞伴姓名")
+    batch_id = secrets.token_hex(8)
+    submit_code = "BM" + secrets.token_hex(3).upper()
+    created = []
+    for proj in projects:
+        partner_val = partner if proj_pform.get(proj) == "double" else ""
+        cur = conn.execute(
+            "INSERT INTO registrations(competition_id, mode, batch_id, name, gender, "
+            "contact_name, contact_phone, partner, partner_gender, projects, submit_code, status, note) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (competition_id, "individual", batch_id, name, gender,
+             name, phone, partner_val, partner_gender if partner_val else "", proj, submit_code,
+             "approved", "管理员新增"))
+        created.append(cur.lastrowid)
+    conn.commit()
+    _audit(_actor_name(s), "reg_add", "comp:{0}".format(competition_id),
+           "{0}（{1}）项目 {2}，舞伴 {3}".format(name, gender, "、".join(projects), partner or "无"),
+           _client_ip(request))
+    # 自动编入同步名单（与审核通过同口径）
+    arows = db.rows(conn.execute(
+        "SELECT * FROM registrations WHERE competition_id=? AND status='approved' ORDER BY id",
+        (competition_id,)))
+    conv = None
+    if arows:
+        conv = _convert_registrations_core(conn, competition_id, arows)
+        conn.commit()
+        _audit(_actor_name(s), "reg_auto_convert", "comp:{0}".format(competition_id),
+               "编入 {0} 条（{1} 人 {2} 行名单）".format(conv["entries"], conv["persons"], conv["rows"]),
+               _client_ip(request))
+    return {"ok": True, "ids": created, "submit_code": submit_code, "convert": conv}
+
+
+@app.post("/api/events/{competition_id}/registrations/{reg_id}/delete")
+async def api_registration_delete(competition_id: int, reg_id: int, request: Request = None):
+    """R174c 管理员删除报名条目（硬删，区别于驳回留痕）。已编入条目联动移除名单行
+    （已编排场次时拒绝，提示走退赛流程）。全程审计。"""
+    s = require_admin(request)
+    ca = _compadmin(request)
+    if ca and ca["comp_id"] != competition_id:
+        raise HTTPException(status_code=403, detail="赛事管理员仅可操作自己的赛事")
+    conn = db.get_db()
+    row = db.rowdict(conn.execute(
+        "SELECT * FROM registrations WHERE competition_id=? AND id=?",
+        (competition_id, reg_id)).fetchone())
+    if not row:
+        raise HTTPException(status_code=404, detail="报名条目不存在")
+    if row["status"] == "imported":
+        c_row = db.rowdict(conn.execute(
+            "SELECT number FROM competitors WHERE competition_id=? AND name=? AND project_code=?",
+            (competition_id, row["name"], row["projects"])).fetchone())
+        if c_row:
+            refs = conn.execute(
+                "SELECT COUNT(*) c FROM event_competitors ec JOIN events e ON e.id=ec.event_id "
+                "WHERE ec.competitor_number=? AND e.competition_id=?",
+                (c_row["number"], competition_id)).fetchone()["c"]
+            if refs:
+                raise HTTPException(status_code=400,
+                                    detail="该条目已编入且场次已编排，无法直接删除——请通过退赛流程处理")
+            conn.execute(
+                "DELETE FROM competitors WHERE competition_id=? AND name=? AND project_code=?",
+                (competition_id, row["name"], row["projects"]))
+    conn.execute("DELETE FROM registrations WHERE competition_id=? AND id=?", (competition_id, reg_id))
+    conn.commit()
+    _audit(_actor_name(s), "reg_delete", "comp:{0}:reg:{1}".format(competition_id, reg_id),
+           "删除 {0}（{1}）项目 {2}，原状态 {3}".format(
+               row["name"], row["contact_phone"] or "-", row["projects"], row["status"]),
+           _client_ip(request))
+    return {"ok": True}
+
+
 @app.post("/api/events/{competition_id}/registrations/review")
 async def api_registrations_review(competition_id: int, request: Request = None):
     s = require_admin(request)
@@ -6344,7 +6455,12 @@ async def api_registrations_review(competition_id: int, request: Request = None)
     conn.commit()
     _audit(_actor_name(s), "reg_review", "comp:{0}".format(competition_id),
            "{0} {1} 条（{2}）".format(action, len(ids), note), _client_ip(request))
-    return {"ok": True, "updated": len(ids)}
+    # R174c 审核与编入保持两步制（通过≠进名单，管理员可控编入时机/起始背号）；
+    # 名单同步入口：审核页统计带「已通过编入名单」+ 参赛名单页「待编入提示条」
+    return {"ok": True, "updated": len(ids),
+            "approved_waiting": conn.execute(
+                "SELECT COUNT(*) c FROM registrations WHERE competition_id=? AND status='approved'",
+                (competition_id,)).fetchone()["c"]}
 
 
 def _desired_projects(conn, competition_id, real_name):

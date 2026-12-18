@@ -1996,3 +1996,8 @@ body.screen main { height: 100vh !important; }
   border-radius: 999px; background: var(--acc-soft, #fdecea); border: 1px solid var(--acc-line, #e7c8c8);
   font-size: .85rem; font-weight: 600; }
 .pp-sel-x { border: none; background: none; cursor: pointer; font-weight: 700; padding: 0 2px; color: var(--acc-ink, #8a1f1f); }
+
+.rv-stat-actions { display: flex; flex-direction: column; gap: 6px; justify-content: center; }
+.rv-aprojs { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.rv-aprojs label { display: inline-flex; gap: 5px; align-items: center; margin: 2px 0; white-space: nowrap; }
+.rv-aprojs input[type="checkbox"] { flex: 0 0 16px; width: 16px; height: 16px; }

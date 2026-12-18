@@ -37,6 +37,11 @@ async function review(ids, action) {
   if (action === 'reject' && !confirm('驳回选中的 ' + ids.length + ' 条报名？选手会看到驳回原因。')) return;
   var note = action === 'reject' ? (prompt('驳回原因（选手可见）') || '') : '';
   REG_BUSY = true;
-  try { await api('POST', '/api/events/' + CID + '/registrations/review', {ids: ids, action: action, review_note: note}); location.reload(); }
-  catch (e) { REG_BUSY = false; toast(e.message, 'err'); }
+  try {
+    var r = await api('POST', '/api/events/' + CID + '/registrations/review', {ids: ids, action: action, review_note: note});
+    if (action === 'approve' && r && r.approved_waiting) {
+      toast('已通过。另有 ' + r.approved_waiting + ' 条已通过待编入名单——可在本页或参赛名单页一键编入', 'ok');
+    }
+    location.reload();
+  } catch (e) { REG_BUSY = false; toast(e.message, 'err'); }
 }

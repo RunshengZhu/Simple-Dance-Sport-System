@@ -8,6 +8,26 @@
 {% block content %}
 {{ bar(comp, 'roster') }}
 <h1>名单 <span class="muted">{{ entries | length }} 条报项 · {{ judges | length }} 名裁判</span></h1>
+{% if n_awaiting_convert %}
+<div class="card" id="roster-await" style="border-color:var(--gold);display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+  <span>报名审核已有 <b>{{ n_awaiting_convert }}</b> 条已通过、尚未编入本名单——编入即按同人一号/重复搭档去重规则同步。</span>
+  <button class="btn small" id="roster-convert">立即编入名单（{{ n_awaiting_convert }}）</button>
+  <span id="roster-await-msg" class="muted"></span>
+</div>
+<script>
+document.getElementById('roster-convert').onclick = async function () {
+  var btn = this; btn.disabled = true;
+  try {
+    var d = await api('GET', '/api/events/' + {{ comp.id }} + '/registrations');
+    var ids = d.rows.filter(function (r) { return r.status === 'approved'; }).map(function (r) { return r.id; });
+    if (!ids.length) { toast('没有待编入条目', 'err'); btn.disabled = false; return; }
+    var r = await api('POST', '/api/events/' + {{ comp.id }} + '/registrations/convert', {ids: ids});
+    toast('已编入 ' + r.entries + ' 条（' + r.persons + ' 人 ' + r.rows + ' 行名单）', 'ok');
+    location.reload();
+  } catch (e) { btn.disabled = false; toast(e.message, 'err'); }
+};
+</script>
+{% endif %}
 <div class="card" id="import-card">
   <b>导入选手（报名总表 CSV / Excel）</b>
   <p class="muted" style="margin:4px 0 8px">列：背番号（列名填「背番号」或「背号」均可；界面显示为「背号」）、姓名、学校/单位、项目编号（可多行同号=报多项）、选手身份、搭档姓名、搭档单位、搭档身份。

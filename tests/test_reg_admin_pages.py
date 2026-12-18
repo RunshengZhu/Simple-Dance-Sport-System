@@ -187,6 +187,79 @@ def _submit_reg(cid, name, phone, partner, projects):
     assert r.status_code == 200, r.text
 
 
+def test_review_approve_two_step_and_roster_sync(env):
+    """R174c 两步制保持：通过≠编入；roster 页提示待编入，一键编入后名单同步。"""
+    cid = env["cid"]
+    req("POST", "/api/events/%d/registrations/settings" % cid,
+        json={"reg_open": True, "reg_modes": ["individual"], "reg_note": "", "reg_unit_code": ""}, role="admin")
+    r = req("POST", "/api/public/events/%d/register" % cid, json={
+        "mode": "individual", "contact_name": "自同选手", "contact_phone": "13900770005",
+        "members": [{"name": "自同选手", "gender": "男", "phone": "13900770005",
+                     "partner": "自动伴", "projects": ["1"]}]})
+    assert r.status_code == 200, r.text
+    rid = db_module.rows(db_module.get_db().execute(
+        "SELECT id FROM registrations WHERE name='自同选手'"))[0]["id"]
+    r = req("POST", "/api/events/%d/registrations/review" % cid,
+            json={"ids": [rid], "action": "approve"}, role="admin")
+    assert r.status_code == 200, r.text
+    assert r.json().get("approved_waiting") == 1, r.json()
+    # 通过后名单尚无（两步制），roster 页有提示条
+    assert not db_module.rows(db_module.get_db().execute(
+        "SELECT id FROM competitors WHERE competition_id=? AND name='自同选手'", (cid,)))
+    page = req("GET", "/events/%d/roster" % cid, role="admin")
+    assert page.status_code == 200 and "尚未编入本名单" in page.text and "立即编入名单（1）" in page.text
+    # 一键编入（roster 页按钮走的同端点）
+    r = req("POST", "/api/events/%d/registrations/convert" % cid,
+            json={"ids": [rid]}, role="admin")
+    assert r.status_code == 200 and r.json()["rows"] >= 1, r.text
+    comp = db_module.rows(db_module.get_db().execute(
+        "SELECT name, partner FROM competitors WHERE competition_id=? AND name='自同选手'", (cid,)))
+    assert comp and comp[0]["partner"] == "自动伴", comp
+
+
+def test_admin_add_registration(env):
+    """R174c 管理员代报：新增即已通过 + 自动编入名单；双人必填舞伴。"""
+    cid = env["cid"]
+    # 双人项目缺舞伴 → 400
+    r = req("POST", "/api/events/%d/registrations/add" % cid,
+            json={"name": "代报员", "gender": "女", "projects": ["1"]}, role="admin")
+    assert r.status_code == 400, r.text
+    r = req("POST", "/api/events/%d/registrations/add" % cid,
+            json={"name": "代报员", "gender": "女", "phone": "13900770006",
+                  "partner": "代报伴", "partner_gender": "男", "projects": ["1"]}, role="admin")
+    assert r.status_code == 200, r.text
+    rows = db_module.rows(db_module.get_db().execute(
+        "SELECT status, note, partner FROM registrations WHERE name='代报员'"))
+    assert rows and all(x["status"] == "imported" and "管理员新增" in (x["note"] or "") for x in rows), rows
+    comp = db_module.rows(db_module.get_db().execute(
+        "SELECT partner FROM competitors WHERE competition_id=? AND name='代报员'", (cid,)))
+    assert comp and comp[0]["partner"] == "代报伴", comp
+    a = db_module.rows(db_module.get_db().execute(
+        "SELECT action FROM audit_log WHERE action='reg_add' ORDER BY id DESC LIMIT 1"))[0]
+    assert a["action"] == "reg_add"
+
+
+def test_admin_delete_registration(env):
+    """R174c 删除报名条目：已编入的联动移除名单行；不存在的 404。"""
+    cid = env["cid"]
+    r = req("POST", "/api/events/%d/registrations/add" % cid,
+            json={"name": "删除员", "gender": "男", "phone": "13900770007",
+                  "partner": "删除伴", "projects": ["1"]}, role="admin")
+    assert r.status_code == 200, r.text
+    rid = db_module.rows(db_module.get_db().execute(
+        "SELECT id FROM registrations WHERE name='删除员'"))[0]["id"]
+    assert db_module.rows(db_module.get_db().execute(
+        "SELECT id FROM competitors WHERE competition_id=? AND name='删除员'", (cid,)))
+    r = req("POST", "/api/events/%d/registrations/%d/delete" % (cid, rid), role="admin")
+    assert r.status_code == 200, r.text
+    assert not db_module.rows(db_module.get_db().execute(
+        "SELECT id FROM registrations WHERE id=?", (rid,)))
+    assert not db_module.rows(db_module.get_db().execute(
+        "SELECT id FROM competitors WHERE competition_id=? AND name='删除员'", (cid,)))
+    r = req("POST", "/api/events/%d/registrations/%d/delete" % (cid, rid), role="admin")
+    assert r.status_code == 404, r.text
+
+
 def test_overview_reg_counts(env):
     """R173d 总览报名计数与实际报名一致（不再错用正式名单表）。"""
     cid = env["cid"]

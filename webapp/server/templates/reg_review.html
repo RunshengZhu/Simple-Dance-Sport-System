@@ -31,6 +31,23 @@
   </div>
 </div>
 
+<div class="card" id="rv-addcard" style="display:none">
+  <b>新增报名（管理员代报 / 现场补录）</b>
+  <p class="muted" style="margin:4px 0 8px">录入即视为有效（已通过），保存后自动同步参赛名单。</p>
+  <div class="reg-grid">
+    <div><label>选手姓名 *</label><input id="ra-name" placeholder="选手姓名"></div>
+    <div><label>性别 *</label><select id="ra-gender"><option value="">请选择</option><option value="男">男</option><option value="女">女</option></select></div>
+    <div><label>联系电话</label><input id="ra-phone" inputmode="tel" placeholder="选填"></div>
+  </div>
+  <div style="margin:6px 0"><label>报项 *（点选，可多选；双人项目需填舞伴）</label><div id="ra-projects" class="rv-aprojs"></div></div>
+  <div class="reg-grid">
+    <div><label>舞伴姓名（双人项目必填）</label><input id="ra-partner" placeholder="舞伴姓名"></div>
+    <div><label>舞伴性别</label><select id="ra-pgender"><option value="">未填</option><option value="男">男</option><option value="女">女</option></select></div>
+  </div>
+  <button class="btn" id="ra-save">保存并同步名单</button>
+  <span id="ra-msg" class="muted" style="margin-left:10px"></span>
+</div>
+
 <div id="rv-projects"><div class="card muted">加载中…</div></div>
 {% endblock %}
 {% block scripts %}
@@ -311,6 +328,7 @@ function renderEntries() {
           (r.status !== 'approved' && r.status !== 'imported' ? '<button class="btn tiny ok" data-rid="' + r.id + '" data-act="approve">通过</button>' : '') +
           (r.status !== 'rejected' && r.status !== 'imported' ? '<button class="btn tiny danger" data-rid="' + r.id + '" data-act="reject">驳回</button>' : '') +
           '<button class="btn tiny secondary" data-edit2="' + r.id + '" data-editmode="row" data-editcol="2">编辑</button>' +
+          '<button class="btn tiny danger" data-del="' + r.id + '">删除</button>' +
         '</span></td></tr>';
     });
     html += '</tbody></table></div>';
@@ -343,7 +361,11 @@ function renderStats() {
     '<div class="rv-stat-big"><b>' + nIn + '</b><span>已编入</span></div>' +
     '<div class="rv-stat-big muted"><b>' + nRej + '</b><span>未通过</span></div>' +
     (conflictN ? '<div class="rv-stat-big warn"><b>' + conflictN + '</b><span>冲突条目</span></div>' : '') +
-    (nNoGender ? '<div class="rv-stat-big warn"><b>' + nNoGender + '</b><span>缺性别（编辑补录）</span></div>' : '');
+    (nNoGender ? '<div class="rv-stat-big warn"><b>' + nNoGender + '</b><span>缺性别（编辑补录）</span></div>' : '') +
+    '<div class="rv-stat-actions">' +
+      '<button type="button" class="btn small" data-addreg="1">新增报名</button>' +
+      (nOk ? '<button type="button" class="btn small secondary" data-convall="1">已通过编入名单（' + nOk + '）</button>' : '') +
+    '</div>';
 
   /* 大类 chips */
   var cats = [];
@@ -400,6 +422,52 @@ function renderProjects() {
   if (VIEW === 'master') renderMaster(); else renderEntries();
 }
 
+function renderAddCard() {
+  var box = document.getElementById('ra-projects');
+  box.innerHTML = DATA.projects.map(function (p0) {
+    return '<label class="rv-apitem"><input type="checkbox" value="' + esc(p0.code) + '"> ' +
+      '<b>' + esc(p0.code) + '</b> ' + esc(p0.name) +
+      ' <small class="muted">' + (p0.pform === 'double' ? '双人' : p0.pform === 'single' ? '单人' : '集体') + '</small></label>';
+  }).join('');
+}
+document.getElementById('ra-save').onclick = async function () {
+  var body = {
+    name: document.getElementById('ra-name').value.trim(),
+    gender: document.getElementById('ra-gender').value,
+    phone: document.getElementById('ra-phone').value.trim(),
+    partner: document.getElementById('ra-partner').value.trim(),
+    partner_gender: document.getElementById('ra-pgender').value,
+    projects: Array.prototype.map.call(document.querySelectorAll('#ra-projects input:checked'), function (c) { return c.value; })
+  };
+  REG_BUSY = true;
+  try {
+    var r = await api('POST', '/api/events/' + CID + '/registrations/add', body);
+    var cv = r.convert || {};
+    toast('已新增报名并同步名单：编入 ' + cv.entries + ' 条（' + cv.rows + ' 行名单）', 'ok');
+    location.reload();
+  } catch (e) { REG_BUSY = false; document.getElementById('ra-msg').textContent = e.message; }
+};
+
+document.getElementById('rv-stats').addEventListener('click', function (e) {
+  var add = e.target.closest('[data-addreg]');
+  if (add) {
+    var card = document.getElementById('rv-addcard');
+    card.style.display = card.style.display === 'none' ? '' : 'none';
+    if (card.style.display === '') renderAddCard();
+    return;
+  }
+  var conv = e.target.closest('[data-convall]');
+  if (conv) {
+    var ids = DATA.rows.filter(function (r) { return r.status === 'approved'; }).map(function (r) { return r.id; });
+    if (!ids.length) return;
+    if (!confirm('将 ' + ids.length + ' 条已通过报名编入正式名单（同人一号、重复搭档自动去重）？')) return;
+    REG_BUSY = true;
+    api('POST', '/api/events/' + CID + '/registrations/convert', {ids: ids})
+      .then(function () { location.reload(); })
+      .catch(function (e2) { REG_BUSY = false; toast(e2.message, 'err'); });
+  }
+});
+
 function renderReview() {
   renderStats();
   renderProjects();
@@ -417,6 +485,16 @@ document.getElementById('rv-projects').addEventListener('click', function (e) {
   }
   var cp = e.target.closest('button[data-clearproj]');
   if (cp) { ST.proj = null; renderStats(); renderProjects(); return; }
+  var del = e.target.closest('button[data-del]');
+  if (del) {
+    var rid0 = parseInt(del.dataset.del, 10);
+    if (!confirm('删除该条报名？此操作不可恢复（区别于驳回留痕）。')) return;
+    REG_BUSY = true;
+    api('POST', '/api/events/' + CID + '/registrations/' + rid0 + '/delete', {})
+      .then(function () { toast('已删除', 'ok'); location.reload(); })
+      .catch(function (e2) { REG_BUSY = false; toast(e2.message, 'err'); });
+    return;
+  }
   var b = e.target.closest('button[data-act]');
   if (b) { review([parseInt(b.dataset.rid, 10)], b.dataset.act); return; }
   var all = e.target.closest('button[data-pall]');
@@ -439,7 +517,10 @@ document.getElementById('rv-projects').addEventListener('click', function (e) {
   }
 });
 
-loadRegData().then(renderReview).catch(function (e) {
+loadRegData().then(function () {
+  renderReview();
+  renderAddCard();
+}).catch(function (e) {
   document.getElementById('rv-projects').innerHTML = '<div class="card err">' + esc(e.message) + '</div>';
 });
 {% endblock %}
