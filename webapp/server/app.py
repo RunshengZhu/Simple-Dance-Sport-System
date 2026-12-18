@@ -6203,11 +6203,25 @@ async def api_registrations_list(competition_id: int, request: Request = None):
         (competition_id,)))
     pnames = _project_names(conn, competition_id)
     st = _reg_settings(comp)
+    # R174d 各项目报名统计以去重后的组合数为准：双人项目互报两条 = 一个参赛组合，
+    # 只计 1；单人/集体按人（队伍）去重；驳回行不计（非有效报名）。
+    pform_map = {p0["code"]: p0.get("pform") for p0 in _reg_proj_list(conn, competition_id)}
     stats = {}
+    seen = set()
     for r in rows:
+        if r["status"] == "rejected":
+            continue
         for p in (r["projects"] or "").split(","):
-            if p:
-                stats[p] = stats.get(p, 0) + 1
+            if not p:
+                continue
+            if pform_map.get(p) == "double" and (r["partner"] or "").strip():
+                key = (p, tuple(sorted([_reg_norm(r["name"]), _reg_norm(r["partner"])])))
+            else:
+                key = (p, _reg_norm(r["name"]))
+            if key in seen:
+                continue
+            seen.add(key)
+            stats[p] = stats.get(p, 0) + 1
     return {"settings": st, "reg_note": st["note"],
             "reg_open": st["open"], "reg_modes": comp.get("reg_modes") or "individual",
             "reg_unit_code_set": bool(comp.get("reg_unit_code")),

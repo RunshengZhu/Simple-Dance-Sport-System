@@ -88,6 +88,8 @@ def test_mutual_registration_flags_and_dedup(env):
     c2 = d["conflicts"][str(ids["林小夏"])]
     assert "mutual_pair" in c1["types"] and "mutual_pair" in c2["types"], (c1, c2)
     assert "dup_pair" not in c1["types"] and "dup_pair" not in c2["types"], (c1, c2)
+    # R174d 报项统计去重：互报两条 = 一个组合，计 1
+    assert d["stats"]["1"] == 1, d["stats"]
     assert ids["林小夏"] in c1["related"] and ids["陈冠希"] in c2["related"]
     # 全部通过 → 编入：互报只取最早一条，S2 整条跳过
     for rid in (ids["陈冠希"], ids["林小夏"]):
