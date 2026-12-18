@@ -6394,10 +6394,12 @@ async def api_registration_add(competition_id: int, request: Request = None):
     _audit(_actor_name(s), "reg_add", "comp:{0}".format(competition_id),
            "{0}（{1}）项目 {2}，舞伴 {3}".format(name, gender, "、".join(projects), partner or "无"),
            _client_ip(request))
-    # 自动编入同步名单（与审核通过同口径）
+    # 自动编入同步名单（只编本次新增条目；遗留 approved 由名单页提示条处理）
+    want = ",".join("?" * len(created))
     arows = db.rows(conn.execute(
-        "SELECT * FROM registrations WHERE competition_id=? AND status='approved' ORDER BY id",
-        (competition_id,)))
+        "SELECT * FROM registrations WHERE competition_id=? AND status='approved' "
+        "AND id IN ({0}) ORDER BY id".format(want),
+        tuple([competition_id] + created)))
     conv = None
     if arows:
         conv = _convert_registrations_core(conn, competition_id, arows)
@@ -6469,12 +6471,33 @@ async def api_registrations_review(competition_id: int, request: Request = None)
     conn.commit()
     _audit(_actor_name(s), "reg_review", "comp:{0}".format(competition_id),
            "{0} {1} 条（{2}）".format(action, len(ids), note), _client_ip(request))
-    # R174c 审核与编入保持两步制（通过≠进名单，管理员可控编入时机/起始背号）；
-    # 名单同步入口：审核页统计带「已通过编入名单」+ 参赛名单页「待编入提示条」
-    return {"ok": True, "updated": len(ids),
-            "approved_waiting": conn.execute(
-                "SELECT COUNT(*) c FROM registrations WHERE competition_id=? AND status='approved'",
-                (competition_id,)).fetchone()["c"]}
+    # R174e 审核通过即自动编入参赛名单：全部「已通过」条目幂等编入（同人一号、
+    # 互报去重、已在名单跳过），名单实时跟随审核结果。聚合超限等硬校验失败
+    # 不阻断「通过」本身——通过生效，编入错误带回给前端提示（处理后可重试）。
+    conv = None
+    conv_err = None
+    if action == "approve":
+        # 只编本次通过的条目：全量拉取会让早前编入失败遗留的 approved 行
+        # 永久阻塞所有后续自动编入（硬校验反复失败）；遗留行由名单页提示条处理
+        want = ",".join("?" * len(ids))
+        arows = db.rows(conn.execute(
+            "SELECT * FROM registrations WHERE competition_id=? AND status='approved' "
+            "AND id IN ({0}) ORDER BY id".format(want),
+            tuple([competition_id] + ids)))
+        if arows:
+            try:
+                conv = _convert_registrations_core(conn, competition_id, arows)
+                conn.commit()
+                _audit(_actor_name(s), "reg_auto_convert", "comp:{0}".format(competition_id),
+                       "编入 {0} 条（{1} 人 {2} 行名单；跳过 {3}）".format(
+                           conv["entries"], conv["persons"], conv["rows"], len(conv["skipped"])),
+                       _client_ip(request))
+            except ValueError as e:
+                conn.rollback()
+                conv_err = str(e)
+                _audit(_actor_name(s), "reg_auto_convert", "comp:{0}".format(competition_id),
+                       "自动编入失败：{0}".format(conv_err), _client_ip(request))
+    return {"ok": True, "updated": len(ids), "convert": conv, "convert_error": conv_err}
 
 
 def _desired_projects(conn, competition_id, real_name):
@@ -6682,17 +6705,28 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
                 conn.execute("UPDATE registrations SET status='imported', reviewed_at=datetime('now','localtime') WHERE id=?",
                              (r0["id"],))
             continue
-        while str(nxt) in known:
-            nxt += 1
-        num = str(nxt)
-        known.add(num)
-        used.append(num)
-        units = {((r["unit"] or r["unit_self"]) or "").strip() for r in grp}
-        units.discard("")
-        unit = ((grp[0]["unit"] or grp[0]["unit_self"]) or "").strip()
-        if len(units) > 1:
-            unit_conflicts.append({"name": grp[0]["name"], "units": sorted(units),
-                                   "kept": unit, "numbers": [r["id"] for r in grp]})
+        # R174e 跨批次同人同号：该选手已在册 → 沿用既有背号与单位（单位以最早条目为准）。
+        # 此前分批编入（自动编入/分次转正）会给同人再发新号，破坏一人一号。
+        exist_any = conn.execute(
+            "SELECT number, unit FROM competitors WHERE competition_id=? AND name=? LIMIT 1",
+            (competition_id, grp[0]["name"])).fetchone()
+        if exist_any:
+            num = exist_any["number"]
+            unit = (exist_any["unit"] or "").strip() or ((grp[0]["unit"] or grp[0]["unit_self"]) or "").strip()
+            known.add(num)
+            used.append(num)
+        else:
+            while str(nxt) in known:
+                nxt += 1
+            num = str(nxt)
+            known.add(num)
+            used.append(num)
+            units = {((r["unit"] or r["unit_self"]) or "").strip() for r in grp}
+            units.discard("")
+            unit = ((grp[0]["unit"] or grp[0]["unit_self"]) or "").strip()
+            if len(units) > 1:
+                unit_conflicts.append({"name": grp[0]["name"], "units": sorted(units),
+                                       "kept": unit, "numbers": [r["id"] for r in grp]})
         seen_projs = set()
         for r in grp:
             prt = _reg_partners_of(r)
@@ -6776,7 +6810,9 @@ async def api_registrations_convert(competition_id: int, request: Request = None
         want = {int(x) for x in body["ids"] if str(x).isdigit()}
         rows = [r for r in rows if r["id"] in want]
     if not rows:
-        raise HTTPException(status_code=400, detail="没有待转化的「已通过」报名")
+        # R174e 审核通过即自动编入后，approved 常年为空——空集属正常态，返回零值而非报错
+        return {"ok": True, "entries": 0, "persons": 0, "rows": 0, "numbers": [],
+                "next": None, "skipped": [], "unit_conflicts": []}
 
     try:
         result = _convert_registrations_core(conn, competition_id, rows, body.get("start_number"))

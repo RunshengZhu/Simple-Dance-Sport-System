@@ -91,16 +91,21 @@ def test_mutual_registration_flags_and_dedup(env):
     # R174d 报项统计去重：互报两条 = 一个组合，计 1
     assert d["stats"]["1"] == 1, d["stats"]
     assert ids["林小夏"] in c1["related"] and ids["陈冠希"] in c2["related"]
-    # 全部通过 → 编入：互报只取最早一条，S2 整条跳过
+    # 全部通过 → 自动编入：互报只取最早一条，S2 整条跳过（R174e）
+    resp_a = resp_b = None
     for rid in (ids["陈冠希"], ids["林小夏"]):
-        req("POST", "/api/events/%d/registrations/review" % cid,
-            json={"ids": [rid], "action": "approve"}, role="admin")
-    r = req("POST", "/api/events/%d/registrations/convert" % cid,
-            json={"ids": [ids["陈冠希"], ids["林小夏"]]}, role="admin")
-    d = r.json()
-    assert d["persons"] == 1 and d["rows"] == 1, d          # 只编 1 人 1 行
-    assert len(d["skipped"]) == 1 and "重复报名" in d["skipped"][0]["reason"], d
-    # 名单一行：101 陈冠希（搭档林小夏）
+        resp_b = req("POST", "/api/events/%d/registrations/review" % cid,
+                     json={"ids": [rid], "action": "approve"}, role="admin")
+        if resp_a is None:
+            resp_a = resp_b
+    # 第一次通过：互报组合编入（1 人 1 行）；第二次通过：幂等空编入 + 互报跳过报告
+    assert resp_a.json()["convert"]["persons"] == 1 and resp_a.json()["convert"]["rows"] == 1, resp_a.json()
+    d = resp_b.json()
+    assert d["convert"] and d["convert"]["rows"] == 0, d
+    assert len(d["convert"]["skipped"]) == 1 and "互报对方已在名单" in d["convert"]["skipped"][0]["reason"], d
+    comp = db_module.rows(db_module.get_db().execute(
+        "SELECT name, partner FROM competitors WHERE competition_id=? AND (name='陈冠希' OR name='林小夏')", (cid,)))
+    assert len(comp) == 1 and {comp[0]["name"], comp[0]["partner"]} == {"陈冠希", "林小夏"}, comp
     # R173e 同向重复：同名不同手机号都报「陈冠希→林小夏」同项目（非互向）→ 真冲突 dup_pair
     r3 = _submit(cid, {"mode": "individual", "contact_name": "陈冠希", "contact_phone": "13811119999",
                        "members": [{"name": "陈冠希", "gender": "男", "partner": "林小夏",
@@ -116,8 +121,7 @@ def test_mutual_registration_flags_and_dedup(env):
     assert rows.status_code == 200
     comp = [x for x in req("GET", "/api/public/events/%d/schedule" % cid).json().get("events", [])]  # noqa
     # 直接核对名单：走 runboard 前先看 competitors——用 registrations 状态与 skipped 报告已足够，
-    # 名单行数经由 persons/rows 断言覆盖。
-    assert d["numbers"] == ["101"], d
+    # 名单行数经由 comp 断言覆盖（R174e 自动编入）。
 
 
 def test_unit_conflict_keeps_first_unit(env):
@@ -136,14 +140,19 @@ def test_unit_conflict_keeps_first_unit(env):
     for r0 in wu:
         assert "dup_person" in d["conflicts"][str(r0["id"])]["types"]
         assert "unit_conflict" in d["conflicts"][str(r0["id"])]["types"]
+    wu.sort(key=lambda x: x["id"])   # 最早条目（星海）先通过——单位以最早为准
+    resp = None
     for r0 in wu:
-        req("POST", "/api/events/%d/registrations/review" % cid,
-            json={"ids": [r0["id"]], "action": "approve"}, role="admin")
-    r = req("POST", "/api/events/%d/registrations/convert" % cid,
-            json={"ids": [r0["id"] for r0 in wu]}, role="admin").json()
-    assert r["persons"] == 1 and r["rows"] == 1, r                    # 同名合并一号
-    assert len(r["unit_conflicts"]) == 1 and set(r["unit_conflicts"][0]["units"]) == {"星海舞蹈俱乐部", "蓝天艺术团"}, r
-    assert r["unit_conflicts"][0]["kept"] == "星海舞蹈俱乐部"          # 最早条目单位
+        resp = req("POST", "/api/events/%d/registrations/review" % cid,
+                   json={"ids": [r0["id"]], "action": "approve"}, role="admin")
+        if resp.json().get("convert") and resp.json()["convert"]["persons"]:
+            break
+    d = resp.json()
+    assert d["convert"]["persons"] == 1 and d["convert"]["rows"] == 1, d   # 同名合并一号
+    # 跨批次单位冲突在分批自动编入下不再出具批次内报告——以名单落库单位为准（最早条目单位）
+    comp = db_module.rows(db_module.get_db().execute(
+        "SELECT unit FROM competitors WHERE competition_id=? AND name='吴悠'", (cid,)))
+    assert comp and comp[0]["unit"] == "星海舞蹈俱乐部", comp
 
 
 def test_same_person_multi_project_one_number(env):
@@ -156,11 +165,9 @@ def test_same_person_multi_project_one_number(env):
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     zk = [r0 for r0 in d["rows"] if r0["name"] == "郑凯"]
     assert len(zk) == 1 and zk[0]["projects"] == "2", zk
-    req("POST", "/api/events/%d/registrations/review" % cid,
-        json={"ids": [zk[0]["id"]], "action": "approve"}, role="admin")
-    r = req("POST", "/api/events/%d/registrations/convert" % cid,
-            json={"ids": [zk[0]["id"]]}, role="admin").json()
-    assert r["persons"] == 1 and r["rows"] == 1, r
+    r = req("POST", "/api/events/%d/registrations/review" % cid,
+            json={"ids": [zk[0]["id"]], "action": "approve"}, role="admin").json()
+    assert r["convert"]["persons"] == 1 and r["convert"]["rows"] == 1, r
 
 
 def test_imported_conflict_and_idempotent_convert(env):
@@ -169,9 +176,8 @@ def test_imported_conflict_and_idempotent_convert(env):
                   "members": [{"name": "刘强", "gender": "男", "projects": ["1"], "phone": "13869972702"}]})
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     lid = next(r0["id"] for r0 in d["rows"] if r0["name"] == "刘强")
-    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid], "action": "approve"}, role="admin")
-    r = req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": [lid]}, role="admin").json()
-    assert r["rows"] == 1
+    r = req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid], "action": "approve"}, role="admin").json()
+    assert r["convert"]["rows"] == 1
     # 编入后再报同项目（另一领队代报——成员电话不同）→「已在名单」冲突
     r2 = _submit(cid, {"mode": "individual", "contact_name": "刘强2", "contact_phone": "13877777777",
                        "members": [{"name": "刘强", "gender": "男", "projects": ["1"], "phone": "13877777777"}]})
@@ -179,9 +185,9 @@ def test_imported_conflict_and_idempotent_convert(env):
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     lid2 = next(r0["id"] for r0 in d["rows"] if r0["name"] == "刘强" and r0["status"] == "pending")
     assert "imported_conflict" in d["conflicts"][str(lid2)]["types"]
-    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid2], "action": "approve"}, role="admin")
-    r3 = req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": [lid2]}, role="admin").json()
-    assert r3["rows"] == 0 and len(r3["skipped"]) == 1 and "已在正式名单" in r3["skipped"][0]["reason"], r3
+    r3 = req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid2], "action": "approve"}, role="admin").json()
+    assert r3["convert"]["rows"] == 0 and len(r3["convert"]["skipped"]) == 1 \
+        and "已在正式名单" in r3["convert"]["skipped"][0]["reason"], r3
 
 
 def test_partner_change_after_import(env):
@@ -193,7 +199,6 @@ def test_partner_change_after_import(env):
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     lid = next(r0["id"] for r0 in d["rows"] if r0["name"] == "改伴选手")
     req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid], "action": "approve"}, role="admin")
-    req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": [lid]}, role="admin")
     num = db_module.rowdict(db_module.get_db().execute(
         "SELECT number, partner FROM competitors WHERE competition_id=? AND name='改伴选手'", (cid,)).fetchone())
     # 改舞伴重提交（同选手同电话 → 覆盖 pending 行；舞伴变为新伴）
@@ -202,13 +207,12 @@ def test_partner_change_after_import(env):
                                "projects": ["1"], "phone": "13899999999"}]})
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     lid2 = next(r0["id"] for r0 in d["rows"] if r0["name"] == "改伴选手" and r0["status"] == "pending")
-    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid2], "action": "approve"}, role="admin")
-    r = req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": [lid2]}, role="admin").json()
+    r = req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid2], "action": "approve"}, role="admin").json()
     row = db_module.rowdict(db_module.get_db().execute(
         "SELECT number, partner FROM competitors WHERE competition_id=? AND name='改伴选手'", (cid,)).fetchone())
     assert row["number"] == num["number"], "背号不变"
     assert row["partner"] == "新伴", "舞伴应更新"
-    msgs = "；".join(x["reason"] for x in r["skipped"])
+    msgs = "；".join(x["reason"] for x in r["convert"]["skipped"])
     assert "舞伴已更新" in msgs, msgs
 
 
@@ -234,11 +238,9 @@ def test_overwrite_partner_and_mutual_dedup(env):
     # 只批选手甲的条目——乙已被互报联动自动驳回（保持 rejected）
     ids = [r["id"] for r in conn.execute(
         "SELECT id FROM registrations WHERE name='选手甲' AND status='pending'")]
-    req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": ids, "action": "approve"}, role="admin")
-    r = req("POST", "/api/events/%d/registrations/convert" % cid,
-            json={"ids": ids}, role="admin").json()
+    r = req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": ids, "action": "approve"}, role="admin").json()
     # 互报去重：同对同项目只编最早（选手甲的行），选手乙的项目1跳过
-    assert r["rows"] == 1, r
+    assert r["convert"]["rows"] == 1, r
     comp = db_module.rows(db_module.get_db().execute(
         "SELECT name, partner FROM competitors WHERE competition_id=? AND name IN ('选手甲','选手乙')", (cid,)))
     assert len(comp) == 1 and comp[0]["name"] == "选手甲" and comp[0]["partner"] == "选手丙"
@@ -283,9 +285,10 @@ def test_overwrite_drops_roster_project(env):
     for r0 in rows:
         req("POST", "/api/events/%d/registrations/review" % cid,
             json={"ids": [r0["id"]], "action": "approve"}, role="admin")
-    r = req("POST", "/api/events/%d/registrations/convert" % cid,
-            json={"ids": [r["id"] for r in rows]}, role="admin").json()
-    assert r["rows"] == 2, r
+    comp = db_module.rows(db_module.get_db().execute(
+        "SELECT project_code FROM competitors WHERE competition_id=? AND name='选手丁'", (cid,)))
+    assert sorted(c0["project_code"] for c0 in comp) == sorted(codes), \
+        "通过后自动编入 2 行: %s" % comp
     # 覆盖放弃项目二（只保留项目一；项目一内容未变 → 原行保留已编入状态，无需重审）
     _submit(cid, {"mode": "individual", "contact_name": "领队D", "contact_phone": "13800000501",
                   "members": [{"name": "选手丁", "gender": "男", "partner": "舞伴一",
@@ -321,8 +324,8 @@ def test_overwrite_unchanged_keeps_approved(env):
     assert any("未变更" in p0 for p0 in rj["problems"]), rj
     rows = db_module.rows(conn.execute(
         "SELECT id, status FROM registrations WHERE name='选手戊'"))
-    assert len(rows) == 1 and rows[0]["status"] == "approved", \
-        "应只有一行且保持已通过: %s" % rows
+    assert len(rows) == 1 and rows[0]["status"] == "imported", \
+        "应只有一行且保持已编入（自动编入）: %s" % rows
 
 
 def test_overwrite_changed_single_row(env):
@@ -335,7 +338,6 @@ def test_overwrite_changed_single_row(env):
     lid = conn.execute(
         "SELECT id FROM registrations WHERE name='选手己' AND status='pending'").fetchone()[0]
     req("POST", "/api/events/%d/registrations/review" % cid, json={"ids": [lid], "action": "approve"}, role="admin")
-    req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": [lid]}, role="admin")
     num0 = conn.execute(
         "SELECT number FROM competitors WHERE competition_id=? AND name='选手己'", (cid,)).fetchone()[0]
     # 改舞伴重提交：原行更新（单行、pending、新舞伴）
@@ -349,14 +351,12 @@ def test_overwrite_changed_single_row(env):
     assert rows[0]["partner"] == "新伴" and rows[0]["status"] == "pending", rows
     assert "条目变更" in (rows[0]["review_note"] or ""), rows
     # 通过+编入：舞伴更新、背号不变
-    req("POST", "/api/events/%d/registrations/review" % cid,
-        json={"ids": [rows[0]["id"]], "action": "approve"}, role="admin")
-    rr = req("POST", "/api/events/%d/registrations/convert" % cid,
-             json={"ids": [rows[0]["id"]]}, role="admin").json()
+    rr = req("POST", "/api/events/%d/registrations/review" % cid,
+             json={"ids": [rows[0]["id"]], "action": "approve"}, role="admin").json()
     row = conn.execute(
         "SELECT number, partner FROM competitors WHERE competition_id=? AND name='选手己'", (cid,)).fetchone()
     assert row["partner"] == "新伴" and row["number"] == num0, (tuple(row), num0)
-    assert any("舞伴已更新" in x["reason"] for x in rr["skipped"]), rr
+    assert any("舞伴已更新" in x["reason"] for x in rr["convert"]["skipped"]), rr
 
 
 def test_overwrite_mixed_keep_change_new(env):
@@ -389,7 +389,7 @@ def test_overwrite_mixed_keep_change_new(env):
         for p0 in (r0["projects"] or "").split(","):
             by_proj.setdefault(p0, []).append(r0)
     assert all(len(v) == 1 for v in by_proj.values()), "同项目不得多行: %s" % rows
-    assert by_proj[codes[0]][0]["status"] == "approved", "未变更保持已通过"
+    assert by_proj[codes[0]][0]["status"] == "imported", "未变更保持已编入"
     assert by_proj[codes[1]][0]["status"] == "pending" and by_proj[codes[1]][0]["partner"] == "伴新", "变更回待审核"
     assert by_proj[codes[2]][0]["status"] == "rejected", "放弃自动驳回"
     assert by_proj[codes[3]][0]["status"] == "pending" and by_proj[codes[3]][0]["partner"] == "伴四", "新增待审核"

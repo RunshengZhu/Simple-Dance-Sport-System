@@ -39,8 +39,11 @@ async function review(ids, action) {
   REG_BUSY = true;
   try {
     var r = await api('POST', '/api/events/' + CID + '/registrations/review', {ids: ids, action: action, review_note: note});
-    if (action === 'approve' && r && r.approved_waiting) {
-      toast('已通过。另有 ' + r.approved_waiting + ' 条已通过待编入名单——可在本页或参赛名单页一键编入', 'ok');
+    if (action === 'approve' && r && r.convert && r.convert.rows) {
+      toast('已通过并编入参赛名单：' + r.convert.entries + ' 条（' + r.convert.rows + ' 行名单）', 'ok');
+    }
+    if (action === 'approve' && r && r.convert_error) {
+      toast('已通过，但编入名单失败：' + r.convert_error, 'err');
     }
     location.reload();
   } catch (e) { REG_BUSY = false; toast(e.message, 'err'); }

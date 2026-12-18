@@ -94,21 +94,20 @@ def _comp_rows(cid, name=None):
 
 
 def _approve_all(cid, name):
+    """R174e 通过即自动编入——返回审核响应（convert 摘要在 .json()["convert"]）。"""
     ids = [r["id"] for r in _rows(cid, name=name, status="pending")]
     if ids:
         r = req("POST", "/api/events/%d/registrations/review" % cid,
                 json={"ids": ids, "action": "approve"}, role="admin")
+        print("  [approve-all]", name, "ids:", len(ids), "resp:", {k: (v if not isinstance(v, dict) else "...") for k, v in r.json().items()})
         assert r.status_code == 200, r.text
-    return ids
+        return ids, r
+    print("  [approve-all] NO PENDING for", name)
+    return ids, None
 
 
 def _convert(cid, ids):
     return req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": ids}, role="admin")
-
-
-def _convert_approved(cid, name=None):
-    ids = [r["id"] for r in _rows(cid, name=name, status="approved")]
-    return _convert(cid, ids)
 
 
 # ---------- 1. 互报基础 ----------
@@ -118,17 +117,15 @@ def test_mutual_basic_dedup(env):
     cid = env["cid"]
     _submit(cid, "互甲", "13900010001", ["1"], partner_by={"1": "互乙"})
     _submit(cid, "互乙", "13900010002", ["1"], partner_by={"1": "互甲"})
-    ids_a = _approve_all(cid, "互甲")
-    ids_b = _approve_all(cid, "互乙")
-    r = _convert(cid, ids_a + ids_b)
-    assert r.status_code == 200, r.text
+    _, resp_a = _approve_all(cid, "互甲")
+    _, resp_b = _approve_all(cid, "互乙")
     pairs = _comp_rows(cid, "互甲") + _comp_rows(cid, "互乙")
     proj1 = [c for c in pairs if c["project_code"] == "1"]
     assert len(proj1) == 1, "互报双人项目应只编入一行: %s" % pairs
     assert {proj1[0]["name"], proj1[0]["partner"]} == {"互甲", "互乙"}
-    # 重复方的条目被跳过并报告
-    skipped = " ".join(s["reason"] for s in r.json()["skipped"])
-    assert "重复" in skipped
+    # 重复方的条目被跳过并报告（互报对方已在名单）
+    skipped = " ".join(s0["reason"] for s0 in (resp_b.json().get("convert") or {}).get("skipped", []))
+    assert "互报对方已在名单" in skipped, skipped
 
 
 # ---------- 2. 互报后主报方改舞伴（旧搭档 pending 联动驳回） ----------
@@ -175,10 +172,7 @@ def test_partner_pingpong_loop(env):
             assert live, "第%d轮：%s 应有 %s 条目（%s）" % (round_, who, want, w_rows)
     # 收敛：convert 不冲突（逐人过滤编入）
     for who in ("乒甲", "乒乙", "乒丙"):
-        ids_w = _approve_all(cid, who)
-        if ids_w:
-            r = _convert(cid, ids_w)
-            assert r.status_code == 200, r.text
+        _approve_all(cid, who)   # R174e 通过即自动编入
     proj3 = [c for c in _comp_rows(cid) if c["project_code"] == "3"]
     assert len(proj3) == 1, "乒乓收敛后双人项目只 1 行: %s" % proj3
 
@@ -191,12 +185,11 @@ def test_project_set_pingpong_with_convert(env):
     name, phone = "集乒", "13900040001"
     for projects in (["1", "2"], ["2", "3"], ["1", "3"]):
         _submit(cid, name, phone, projects, partner_by={"1": "伴一", "2": "伴二", "3": "伴三"})
-        _approve_all(cid, name)
-        r = _convert_approved(cid, name)
-        assert r.status_code == 200, r.text
+        _approve_all(cid, name)   # 通过即自动编入
     roster = sorted(c["project_code"] for c in _comp_rows(cid, name))
     assert roster == ["1", "3"], "名单应收敛到最新批次 {1,3}（旧的被同步移除）: %s" % roster
-    assert len(_comp_rows(cid, name)) == len(set(c["number"] for c in _comp_rows(cid, name))), "一人一号"
+    nums = {c["number"] for c in _comp_rows(cid, name)}
+    assert len(nums) == 1, "一人一号（跨批次沿用同号）: %s" % nums
     # 非侧行（rejected 历史）不进名单
     hist = _rows(cid, name=name, status="rejected")
     assert len(hist) >= 1, "放弃项目应留 rejected 痕迹"
@@ -211,9 +204,7 @@ def test_converted_partner_pingpong(env):
     numbers = set()
     for mate in ("号伴一", "号伴二", "号伴一"):
         _submit(cid, name, phone, ["4"], partner_by={"4": mate})
-        _approve_all(cid, name)
-        r = _convert_approved(cid, name)
-        assert r.status_code == 200, r.text
+        _approve_all(cid, name)   # 通过即自动编入
         rows = _comp_rows(cid, name)
         assert len(rows) == 1, "每轮编入后名单恒 1 行: %s" % rows
         assert rows[0]["partner"] == mate, "舞伴应为最新: %s" % rows
@@ -229,55 +220,50 @@ def test_cross_phone_latest_batch_wins(env):
     cid = env["cid"]
     name = "跨批"
     _submit(cid, name, "13900060001", ["1", "2", "3", "4", "5", "6"])
-    _approve_all(cid, name)
-    r = _convert_approved(cid, name)
-    assert r.status_code == 200, r.text
+    _, r1 = _approve_all(cid, name)
     assert len(_comp_rows(cid, name)) == 6
     _submit(cid, name, "13900060002", ["7", "8", "9", "10", "11", "12"])
-    _approve_all(cid, name)
-    r2 = _convert_approved(cid, name)
-    assert r2.status_code == 200, r2.text
+    _, r2 = _approve_all(cid, name)
     roster = sorted(c["project_code"] for c in _comp_rows(cid, name))
     assert roster == ["10", "11", "12", "7", "8", "9"], "名单应收敛到最新批次: %s" % roster
     numbers = {c["number"] for c in _comp_rows(cid, name)}
     assert len(numbers) == 1, "一人一号"
-    skipped = " ".join(s0["reason"] for s0 in r2.json()["skipped"])
-    assert skipped.count("已从名单移除") == 6, "旧 6 项应随同步移除留痕"
+    skipped = " ".join(s0["reason"] for s0 in ((r2.json().get("convert") or {}).get("skipped", [])))
+    assert skipped.count("已从名单移除") == 6, "旧 6 项应随同步移除留痕: %s" % skipped
 
 
-# ---------- 6b. 最恶劣错序：旧批准批次在最新批次之后编入（终态超限必须 400） ----------
+# ---------- 6b. 高频换批流失：名单恒收敛最新批次、永不超限 ----------
 
-def test_stale_disjoint_batch_convert_overlimit(env):
-    """roster={1..6}(desired 同) 时编入更早获批的 disjoint {7..12}：
-    终态名单 = 旧 6 行 ∪ 新 6 行 = 12 > 限报 6 → 硬校验 400 拒编。"""
+def test_roster_never_overlimit_under_churn(env):
+    """R174e 自动编入下的最恶劣流失：连换三批（6→6 disjoin→6），每批通过即编入，
+    名单必须始终收敛到最新批次且行数不超限。"""
     cid = env["cid"]
     name = "错批"
-    _submit(cid, name, "13900061001", ["1", "2", "3", "4", "5", "6"])
-    _approve_all(cid, name)
-    assert _convert_approved(cid, name).status_code == 200
-    # 先报 {7..12} 并获批（暂不编入）
-    _submit(cid, name, "13900061002", ["7", "8", "9", "10", "11", "12"])
-    ids7 = _approve_all(cid, name)
-    # 再提交一次 {1..6}（成为最新批次 → desired={1..6}，与在册一致）
-    _submit(cid, name, "13900061003", ["1", "2", "3", "4", "5", "6"])
-    _approve_all(cid, name)
-    # 编入更早的 disjoint 批次 → 终态 12 > 6 → 400
-    r = _convert(cid, ids7)
-    assert r.status_code == 400, "错序编入应触发终态超限 400: %s" % r.text
-    assert len(_comp_rows(cid, name)) == 6, "名单不得超限"
+    for phone, projs in (("13900061001", ["1", "2", "3", "4", "5", "6"]),
+                         ("13900061002", ["7", "8", "9", "10", "11", "12"]),
+                         ("13900061003", ["2", "3", "4", "5", "6", "7"])):
+        _submit(cid, name, phone, projs)
+        _approve_all(cid, name)
+        roster = _comp_rows(cid, name)
+        assert len(roster) <= 6, "名单超限: %s" % roster
+    final = sorted(c["project_code"] for c in roster)
+    assert final == sorted(["2", "3", "4", "5", "6", "7"]), "最终收敛最新批次: %s" % final
+    assert len({c["number"] for c in roster}) == 1
 
 
 # ---------- 7. 同批跨手机号聚合超限（已有口径回归） ----------
 
 def test_same_batch_cross_phone_overlimit(env):
-    """同批两手机号各 6 项一起编入 → 聚合 12 > 6 → 400。"""
+    """同批两手机号各 6 项聚合超限：通过生效但自动编入被硬校验拦下，
+    convert_error 明确提示超限，名单不得落超限行。"""
     cid = env["cid"]
     name = "同批"
     _submit(cid, name, "13900070001", ["1", "2", "3", "4", "5", "6"])
     _submit(cid, name, "13900070002", ["5", "6", "7", "8", "9", "10"])
-    _approve_all(cid, name)
-    r = _convert_approved(cid, name)
-    assert r.status_code == 400, r.text
+    _, resp = _approve_all(cid, name)
+    err = resp.json().get("convert_error") or ""
+    assert "超过限报" in err, resp.json()
+    assert not _comp_rows(cid, name), "名单不得落超限行"
 
 
 # ---------- 8. 单次超限 / 临界 ----------
@@ -300,10 +286,11 @@ def test_mutual_six_each_convert(env):
             partner_by={"1": b, "2": b, "3": b})
     _submit(cid, b, "13900090002", ["1", "2", "3", "9", "10", "11"],
             partner_by={"1": a, "2": a, "3": a})
-    ids_a = _approve_all(cid, a)
-    ids_b = _approve_all(cid, b)
-    r = _convert(cid, ids_a + ids_b)
-    assert r.status_code == 200, r.text
+    _, resp_a = _approve_all(cid, a)
+    _dbg = _rows(cid, name=b)
+    print("  [dbg] 乙行:", [(x["id"], x["projects"], x["status"], x["partner"]) for x in _dbg])
+    _, resp_b = _approve_all(cid, b)
+    assert resp_b.json()["convert"]["entries"] == 6, resp_b.json()
     ra, rb = _comp_rows(cid, a), _comp_rows(cid, b)
     # 互报同项目只编最早一条（A 侧）：A 6 行（3 双人+3 单人），B 的重复双人项被跳过、
     # 仅单人项入册 3 行——同对同项目全册只 1 行，不产生两组背号

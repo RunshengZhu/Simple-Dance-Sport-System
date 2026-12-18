@@ -137,13 +137,15 @@ def test_unit_register_template_and_import(env):
     d = r.json()
     assert d["added"] == 2, d                     # 示例行跳过；无效编号行报错不计入
     assert d["total"] == 2 and len(d["problems"]) == 1 and "99" in d["problems"][0], d
-    # 编入 → 名单单位归属单位
+    # 编入（审核通过即自动编入，R174e）→ 名单单位归属单位
     d = req("GET", "/api/events/%d/registrations" % cid, role="admin").json()
     ids = [r0["id"] for r0 in d["rows"] if r0["status"] == "pending"]
+    assert len(ids) == 2, d["rows"]
     req("POST", "/api/events/%d/registrations/review" % cid,
         json={"ids": ids, "action": "approve"}, role="admin")
-    r = req("POST", "/api/events/%d/registrations/convert" % cid, json={"ids": ids}, role="admin")
-    assert r.status_code == 200 and r.json()["rows"] == 2
+    comp = db_module.rows(db_module.get_db().execute(
+        "SELECT unit, name FROM competitors WHERE competition_id=? ORDER BY number", (cid,)))
+    assert len(comp) == 2 and all(c0["unit"] == "星海舞蹈俱乐部" for c0 in comp), comp
 
 
 def test_batch_project_generation(env):

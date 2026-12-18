@@ -187,8 +187,8 @@ def _submit_reg(cid, name, phone, partner, projects):
     assert r.status_code == 200, r.text
 
 
-def test_review_approve_two_step_and_roster_sync(env):
-    """R174c 两步制保持：通过≠编入；roster 页提示待编入，一键编入后名单同步。"""
+def test_review_approve_auto_syncs_roster(env):
+    """R174e 审核通过即自动编入：响应带回编入摘要，参赛名单即时同步。"""
     cid = env["cid"]
     req("POST", "/api/events/%d/registrations/settings" % cid,
         json={"reg_open": True, "reg_modes": ["individual"], "reg_note": "", "reg_unit_code": ""}, role="admin")
@@ -202,19 +202,14 @@ def test_review_approve_two_step_and_roster_sync(env):
     r = req("POST", "/api/events/%d/registrations/review" % cid,
             json={"ids": [rid], "action": "approve"}, role="admin")
     assert r.status_code == 200, r.text
-    assert r.json().get("approved_waiting") == 1, r.json()
-    # 通过后名单尚无（两步制），roster 页有提示条
-    assert not db_module.rows(db_module.get_db().execute(
-        "SELECT id FROM competitors WHERE competition_id=? AND name='自同选手'", (cid,)))
-    page = req("GET", "/events/%d/roster" % cid, role="admin")
-    assert page.status_code == 200 and "尚未编入本名单" in page.text and "立即编入名单（1）" in page.text
-    # 一键编入（roster 页按钮走的同端点）
-    r = req("POST", "/api/events/%d/registrations/convert" % cid,
-            json={"ids": [rid]}, role="admin")
-    assert r.status_code == 200 and r.json()["rows"] >= 1, r.text
+    conv = r.json().get("convert")
+    assert conv and conv["rows"] >= 1, r.json()
     comp = db_module.rows(db_module.get_db().execute(
         "SELECT name, partner FROM competitors WHERE competition_id=? AND name='自同选手'", (cid,)))
     assert comp and comp[0]["partner"] == "自动伴", comp
+    # 通过后 approved 清零 → roster 页无待编入提示条
+    page = req("GET", "/events/%d/roster" % cid, role="admin")
+    assert page.status_code == 200 and "尚未编入本名单" not in page.text
 
 
 def test_admin_add_registration(env):
