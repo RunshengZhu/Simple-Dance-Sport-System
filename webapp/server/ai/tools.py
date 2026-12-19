@@ -298,7 +298,8 @@ def tool_review_registrations(conn, comp_id, actor, ids=None, action="", confirm
                         "批量%s 不可撤销：请先向用户复述将影响的条目（id 列表与数量）并取得同意，"
                         "然后带 confirm=true 重新调用" % action)
     qmarks = ",".join("?" * len(want))
-    st_map = {"approve": "approved", "reject": "rejected", "pending": "pending"}
+    # R174f 取消中间态：approve 直落名单（imported）并同步编入；失败退回待审核
+    st_map = {"approve": "imported", "reject": "rejected", "pending": "pending"}
     exists = {int(r["id"]) for r in db.rows(conn.execute(
         "SELECT id FROM registrations WHERE competition_id=? AND id IN (%s)" % qmarks, (comp_id, *want)))}
     missing = [x for x in want if int(x) not in exists]
@@ -310,7 +311,26 @@ def tool_review_registrations(conn, comp_id, actor, ids=None, action="", confirm
                  "WHERE competition_id=? AND id IN ({0})".format(qmarks),
                  (st_map[action], str(review_note or "")[:200], comp_id) + tuple(want))
     conn.commit()
-    return {"action": action, "updated": len(want)}
+    out = {"action": action, "updated": len(want)}
+    if action == "approve":
+        from server.app import _convert_registrations_core
+        rows = db.rows(conn.execute(
+            "SELECT * FROM registrations WHERE competition_id=? AND id IN (%s) ORDER BY id" % qmarks,
+            (comp_id, *want)))
+        try:
+            conv = _convert_registrations_core(conn, comp_id, rows)
+            conn.commit()
+            out["编入名单"] = {"条目": conv["entries"], "人数": conv["persons"], "名单行": conv["rows"],
+                          "跳过": len(conv["skipped"])}
+        except ValueError as e:
+            conn.rollback()
+            conn.execute("UPDATE registrations SET status='pending', "
+                         "review_note=COALESCE(review_note,'')||?, reviewed_at=datetime('now','localtime') "
+                         "WHERE competition_id=? AND id IN ({0})".format(qmarks),
+                         ("｜自动编入失败，退回待审核：%s" % e, comp_id) + tuple(want))
+            conn.commit()
+            raise ToolError("CONVERT_FAILED", "已通过，但编入名单失败并退回待审核：%s" % e)
+    return out
 
 
 def tool_schedule_add(conn, comp_id, actor, code="", name="", project="", round_no=1, dances="", scoring_type="顺位法", roster=None):

@@ -6461,7 +6461,8 @@ async def api_registrations_review(competition_id: int, request: Request = None)
         raise HTTPException(status_code=400, detail="action 须为 approve/reject/pending")
     if not ids:
         raise HTTPException(status_code=400, detail="未选择报名条目")
-    st_map = {"approve": "approved", "reject": "rejected", "pending": "pending"}
+    # R174f 取消「已通过未编入」中间态：审核通过直落名单（imported）
+    st_map = {"approve": "imported", "reject": "rejected", "pending": "pending"}
     note = str(body.get("review_note") or "")[:200]
     conn = db.get_db()
     qmarks = ",".join("?" * len(ids))
@@ -6477,11 +6478,10 @@ async def api_registrations_review(competition_id: int, request: Request = None)
     conv = None
     conv_err = None
     if action == "approve":
-        # 只编本次通过的条目：全量拉取会让早前编入失败遗留的 approved 行
-        # 永久阻塞所有后续自动编入（硬校验反复失败）；遗留行由名单页提示条处理
+        # 编入失败（如聚合超限）→ 条目回到待审核并注明原因，处理后再审
         want = ",".join("?" * len(ids))
         arows = db.rows(conn.execute(
-            "SELECT * FROM registrations WHERE competition_id=? AND status='approved' "
+            "SELECT * FROM registrations WHERE competition_id=? "
             "AND id IN ({0}) ORDER BY id".format(want),
             tuple([competition_id] + ids)))
         if arows:
@@ -6494,9 +6494,15 @@ async def api_registrations_review(competition_id: int, request: Request = None)
                        _client_ip(request))
             except ValueError as e:
                 conn.rollback()
+                conn.execute(
+                    "UPDATE registrations SET status='pending', "
+                    "review_note=COALESCE(review_note,'')||?, reviewed_at=datetime('now','localtime') "
+                    "WHERE competition_id=? AND id IN ({0})".format(want),
+                    ("｜自动编入失败，退回待审核：%s" % e, competition_id) + tuple(ids))
+                conn.commit()
                 conv_err = str(e)
                 _audit(_actor_name(s), "reg_auto_convert", "comp:{0}".format(competition_id),
-                       "自动编入失败：{0}".format(conv_err), _client_ip(request))
+                       "自动编入失败，退回待审核：{0}".format(conv_err), _client_ip(request))
     return {"ok": True, "updated": len(ids), "convert": conv, "convert_error": conv_err}
 
 

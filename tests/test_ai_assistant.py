@@ -124,7 +124,7 @@ def test_write_tool_confirm_gate_and_clamp(env):
     assert out["ok"] is True and out["data"]["updated"] == 1
     st = db_module.rowdict(db_module.get_db().execute(
         "SELECT status FROM registrations WHERE id=?", (rid,)).fetchone())["status"]
-    assert st == "approved"
+    assert st == "imported"   # R174f 取消中间态：通过直落名单
 
 
 def test_comp_id_clamped_from_session(env):
@@ -357,8 +357,7 @@ def test_per_project_partners(env):
     out = ai_mod.dispatch_tool("review_registrations", {"ids": [rid], "action": "approve", "confirm": True},
                                env["cid"], "总管理员")
     assert out["ok"] is True, out
-    out = ai_mod.dispatch_tool("convert_registrations", {}, env["cid"], "总管理员")
-    assert out["ok"] is True, out
+    # R174f approve 即自动编入（convert 步骤取消）
     rows = db_module.rows(db_module.get_db().execute(
         "SELECT project_code, partner FROM competitors WHERE competition_id=? AND name='选手P'", (env["cid"],)))
     by_code = {x["project_code"]: x["partner"] for x in rows}
