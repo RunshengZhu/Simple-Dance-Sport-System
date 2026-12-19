@@ -7,7 +7,7 @@
 {% block bodyattrs %}data-ai="1"{% endblock %}
 {% block content %}
 {{ bar(comp, 'roster') }}
-<h1>名单 <span class="muted">{{ entries | length }} 条报项 · {{ judges | length }} 名裁判</span></h1>
+<h1>参赛名单 <span class="muted">{{ entries | length }} 条参赛条目 · {{ judges | length }} 名裁判</span></h1>
 {% if n_awaiting_convert %}
 <div class="card" id="roster-await" style="border-color:var(--gold);display:flex;gap:10px;align-items:center;flex-wrap:wrap">
   <span>报名审核已有 <b>{{ n_awaiting_convert }}</b> 条已通过、尚未编入本名单——编入即按同人一号/重复搭档去重规则同步。</span>
@@ -40,16 +40,17 @@ document.getElementById('roster-convert').onclick = async function () {
   <div id="rep-competitors"></div>
 </div>
 <div class="card">
+  {# R174g 统一视图：参赛名单（按项目，全量）为主视图；按场次为辅助视角 #}
   <span class="roster-tabs">
-    <a class="roster-tab active" href="#parts-view" onclick="rbView('parts');return false">参赛名单</a>
-    <a class="roster-tab" href="#entries-view" onclick="rbView('entries');return false">报项名单</a>
+    <a class="roster-tab active" href="#entries-view" onclick="rbView('entries');return false">参赛名单</a>
+    <a class="roster-tab" href="#parts-view" onclick="rbView('parts');return false">按场次</a>
     <a class="roster-tab" href="#teams-view" onclick="rbView('teams');return false">单位与队伍</a>
   </span>
   {# R160 名单搜索：大赛事数百条报项一屏铺开近两万像素，先搜后看 #}
   <input id="roster-search" placeholder="搜背号 / 姓名 / 单位 / 项目" autocomplete="off" style="margin-top:8px;width:min(360px,100%)">
   <span class="muted" id="roster-count"></span>
 </div>
-<div id="view-parts">
+<div id="view-parts" style="display:none">
 {% for p in participants %}
 <div class="card">
   <h2>{{ p.project }} <span class="muted">{{ p.name }}</span>
@@ -72,13 +73,14 @@ document.getElementById('roster-convert').onclick = async function () {
 {% endfor %}
 {% if not participants %}<div class="card"><p class="muted">尚未编排场次——到「④ 赛程编排」添加场次或导入赛程总表后生成。</p></div>{% endif %}
 </div>
-<div id="view-entries" style="display:none">
+<div id="view-entries">
 
 {% set by_proj = entries | groupby("project_code") %}
 {% for proj, rows in by_proj %}
 <div class="card">
   <h2>{{ proj }} <span class="muted">{{ project_names.get(proj, proj) }}</span>
-    <span class="tag gray">{{ rows | length }} 条</span></h2>
+    <span class="tag gray">{{ rows | length }} 条</span>
+    {% if proj in proj_seq %}<span class="tag acc">已编排 · 第{{ proj_seq[proj] }}场</span>{% else %}<span class="tag">未编排场次</span>{% endif %}</h2>
   <div class="tbl-scroll"><table>
     <tr><th>背号</th><th>选手姓名</th><th class="hm">单位</th><th class="hm">搭档</th><th class="hm">搭档单位</th></tr>
     {% for r in rows %}
@@ -91,7 +93,7 @@ document.getElementById('roster-convert').onclick = async function () {
 </div>
 {% endfor %}
 {% if not entries %}
-<div class="card"><p class="muted">暂无报项数据——在本页上方「导入选手」上传报名总表（CSV/Excel）。</p></div>
+<div class="card"><p class="muted">名单为空——报名审核通过后会自动进入本名单；也可在本页「导入选手」上传报名总表。</p></div>
 {% endif %}
 
 <div class="card" id="judges">
@@ -168,6 +170,7 @@ function rbView(v) {
   var items = document.querySelectorAll('.roster-tab');
   items.forEach(function (a) { a.classList.toggle('active', a.getAttribute('href') === '#' + v + '-view'); });
 }
+rbView('entries');
 if (location.hash === '#teams') rbView('teams');
 /* R160 名单搜索：行级过滤（背号/姓名/单位/搭档/项目名），空项目卡隐藏，计数提示 */
 (function () {

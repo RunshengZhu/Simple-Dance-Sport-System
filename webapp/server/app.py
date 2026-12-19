@@ -1055,10 +1055,14 @@ async def roster_page(request: Request, competition_id: int):
     n_awaiting = conn.execute(
         "SELECT COUNT(*) c FROM registrations WHERE competition_id=? AND status='approved'",
         (competition_id,)).fetchone()["c"]
+    # R174g 项目 → 场次映射（参赛名单视图的项目卡标注编排状态）
+    proj_seq = {p0["project_code"]: p0["seq"] for p0 in db.rows(conn.execute(
+        "SELECT project_code, MIN(run_seq) seq FROM events WHERE competition_id=? AND run_seq IS NOT NULL "
+        "GROUP BY project_code", (competition_id,)))}
     return templates.TemplateResponse(request, "roster.html", {
         "request": request, "comp": comp, "entries": entries, "judges": judges,
         "project_names": names, "teams": teams, "unit_stats": unit_stats,
-        "participants": participants, "n_awaiting_convert": n_awaiting})
+        "participants": participants, "n_awaiting_convert": n_awaiting, "proj_seq": proj_seq})
 
 
 @app.get("/events/{competition_id}/import", response_class=HTMLResponse)
