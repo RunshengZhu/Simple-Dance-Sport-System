@@ -266,6 +266,52 @@ def test_same_batch_cross_phone_overlimit(env):
     assert not _comp_rows(cid, name), "名单不得落超限行"
 
 
+# ---------- 7b. 舞伴同层限报（R174i） ----------
+
+def test_partner_level_overlimit_submit(env):
+    """舞伴与报项选手同层级核算限报：乙自报 5 项后，被甲填报 2 个新双人项目
+    （合计 7 > 6）→ 400 拒绝；控制组：只填报 1 项（合计 6）→ 通过。"""
+    cid = env["cid"]
+    # 乙自报 5 项（4 单人 + 1 双人自带舞伴）
+    _submit(cid, "限伴乙", "13900130002", ["9", "10", "11", "12", "1"], partner_by={"1": "乙伴自填"})
+    # 甲把乙填为舞伴，报 2 个新双人项目 → 乙合计 7 > 6
+    r = _submit(cid, "限伴甲", "13900130001", ["2", "3"], partner_by={"2": "限伴乙", "3": "限伴乙"})
+    assert r.status_code == 400, r.text
+    assert "限伴乙" in r.text and "超过限报" in r.text, r.text
+    # 落库不应有甲的行（校验在写入前拒绝）
+    assert not _rows(cid, name="限伴甲"), "拒绝提交不应落库"
+    # 控制组：只填报 1 个新项目 → 乙合计 6 → 通过
+    r2 = _submit(cid, "限伴甲", "13900130001", ["2"], partner_by={"2": "限伴乙"})
+    assert r2.status_code == 200, r2.text
+    rows = _rows(cid, name="限伴甲")
+    assert len(rows) == 1 and rows[0]["projects"] == "2", rows
+
+
+def test_convert_partner_level_overlimit(env):
+    """编入端参与者级终态校验：绕过提交端的历史/遗留条目（DB 直插 approved）
+    编入将使舞伴超限 → 400 拒编，错误注明舞伴超限。"""
+    cid = env["cid"]
+    _submit(cid, "编限乙", "13900130012", ["1", "2", "3", "4", "5", "6"], partner_by={"1": "乙自舞", "2": "乙自舞"})
+    _approve_all(cid, "编限乙")
+    assert len(_comp_rows(cid, "编限乙")) == 6
+    # 遗留 approved 行（如历史导入/旧流程）：甲把编限乙填到新项目 7
+    conn = db_module.get_db()
+    conn.execute(
+        "INSERT INTO registrations(competition_id, mode, name, gender, contact_name, contact_phone, "
+        "partner, projects, status, submit_code, note) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        (cid, "individual", "编限甲", "男", "编限甲", "13900130011",
+         "编限乙", "7", "approved", "BMLEGACY", "历史遗留"))
+    conn.commit()
+    rid = db_module.rows(conn.execute(
+        "SELECT id FROM registrations WHERE name='编限甲'"))[0]["id"]
+    r = _convert(cid, [rid])
+    assert r.status_code == 400, r.text
+    assert "超过限报" in r.text and "编限乙" in r.text, r.text
+    assert not _comp_rows(cid, "编限甲"), "超限编入不得落名单"
+    # 该行保持 approved（编入被拒不改状态），可处理后重试
+    assert _rows(cid, name="编限甲")[0]["status"] == "approved"
+
+
 # ---------- 8. 单次超限 / 临界 ----------
 
 def test_submit_limit_edges(env):

@@ -5365,6 +5365,8 @@ async def api_register_submit(competition_id: int, request: Request = None):
     conn = db.get_db()
     proj_codes = {r["code"] for r in db.rows(conn.execute(
         "SELECT code FROM projects WHERE competition_id=?", (competition_id,)))}
+    # R173g/R174i 项目形式：单人/集体项目一律不落舞伴（partner 是双人项目专属字段）
+    proj_pform = {p0["code"]: p0.get("pform") for p0 in _reg_proj_list(conn, competition_id)}
     members = body.get("members") or []
     if mode == "individual" and not members:
         # 兼容顶层字段形态：单个成员直接平铺在 body 上
@@ -5390,6 +5392,41 @@ async def api_register_submit(competition_id: int, request: Request = None):
             if projs_n > max_p:
                 raise HTTPException(status_code=400, detail="每人限报 %d 个项目：%s 已选 %d 个"
                                     % (max_p, str(m.get("name") or "该成员"), projs_n))
+        # R174i 舞伴同层限报：被填报舞伴与报项选手同级核算——
+        # 舞伴参与项目数（既有 ∪ 本次填报）> 限报 → 400（此前舞伴身份不参与限报，
+        # 同一舞伴可被多名选手跨项目填报而无人拦截）
+        partner_new, partner_disp = {}, {}
+        for m in members:
+            pmap = m.get("partners") or {}
+            for p0 in [str(x).strip() for x in (m.get("projects") or []) if str(x).strip()]:
+                if proj_pform.get(p0) != "double":
+                    continue
+                pv = (pmap.get(p0) or str(m.get("partner") or "")).strip()
+                if pv:
+                    partner_new.setdefault(_reg_norm(pv), set()).add(p0)
+                    partner_disp[_reg_norm(pv)] = pv
+        if partner_new:
+            p_exist = {}
+            for r0 in db.rows(conn.execute(
+                    "SELECT name, projects, partner, status FROM registrations WHERE competition_id=?",
+                    (competition_id,))):
+                if r0["status"] == "rejected":
+                    continue
+                rn, rp = _reg_norm(r0["name"]), _reg_norm(r0["partner"])
+                ps = [x for x in (r0["projects"] or "").split(",") if x]
+                if rn in partner_new:
+                    p_exist.setdefault(rn, set()).update(ps)
+                if rp in partner_new:
+                    p_exist.setdefault(rp, set()).update(x for x in ps if proj_pform.get(x) == "double")
+            for pnorm, newps in partner_new.items():
+                ex = p_exist.get(pnorm) or set()
+                total = len(ex | newps)
+                if total > max_p:
+                    raise HTTPException(status_code=400, detail=
+                        "舞伴 %s 编入后将参与 %d 项，超过限报 %d 项（既有 %d 项，本次新增 %d 项：%s）"
+                        "——请先调整其本人或其他选手的报名"
+                        % (partner_disp.get(pnorm, pnorm), total, max_p,
+                           len(ex), len(newps - ex), "、".join(sorted(newps - ex))))
     if mode == "unit" and max_u:
         existing_n = 0
         try:
@@ -5402,9 +5439,6 @@ async def api_register_submit(competition_id: int, request: Request = None):
             raise HTTPException(status_code=400, detail="每单位限报 %d 条：%s 已有 %d 条，本次提交 %d 条将超出"
                                 % (max_u, unit or "该单位", existing_n, len(members)))
     submit_code = "BM" + secrets.token_hex(3).upper()
-    # R173g 项目形式：单人/集体项目一律不落舞伴（partner 是双人项目专属字段，
-    # 此前缺省回落 m.partner 会把首个双人项目的舞伴写进单人项目行）
-    proj_pform = {p0["code"]: p0.get("pform") for p0 in _reg_proj_list(conn, competition_id)}
     ins, new_ins, problems, seen = 0, 0, [], set()
     merged_codes = []   # R148：合并进已有报名时，沿用旧提交码——否则响应码查无记录（幽灵码）
     merged_ids = []     # R152：被合并的已有条目 id（查重警告也覆盖它们）
@@ -6664,6 +6698,33 @@ def _convert_registrations_core(conn, competition_id, rows, start_number=None):
                 raise ValueError(
                     "选手 %s 编入后名单将有 %d 项，超过限报 %d 项——请先驳回/清理其多余报名条目"
                     % (grp[0]["name"], cnt, max_p))
+    # R174i 参与者级终态限报（舞伴与报项选手同层级）：编入后名单终态中，
+    # 每名参与者（报项选手 + 被填报舞伴）参与的distinct项目数不得超限。
+    if max_p:
+        end_proj, end_name = {}, {}
+        for c0 in existing_comps:
+            d0 = _desired_projects(conn, competition_id, c0["name"])
+            if c0["project_code"] in d0:
+                k0 = _reg_norm(c0["name"])
+                end_proj.setdefault(k0, set()).add(c0["project_code"])
+                end_name.setdefault(k0, c0["name"])
+        for r0 in ordered:
+            for p0 in (r0["projects"] or "").split(","):
+                if not p0:
+                    continue
+                k0 = _reg_norm(r0["name"])
+                end_proj.setdefault(k0, set()).add(p0)
+                end_name.setdefault(k0, r0["name"])
+                if pform_by_code.get(p0) == "double":
+                    pv = _reg_norm((r0["partner"] or "").strip())
+                    if pv:
+                        end_proj.setdefault(pv, set()).add(p0)
+                        end_name.setdefault(pv, (r0["partner"] or "").strip())
+        for k0, ps in end_proj.items():
+            if len(ps) > max_p:
+                raise ValueError(
+                    "选手 %s（含被填报舞伴）编入后将参与 %d 项，超过限报 %d 项——请调整其报名后再编入"
+                    % (end_name[k0], len(ps), max_p))
     created, used = 0, []
     unit_conflicts = []
     for norm_name, grp in sorted(groups.items(), key=lambda kv: kv[1][0]["id"]):
