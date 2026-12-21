@@ -348,15 +348,22 @@ function renderStats() {
   var nPend = rows.filter(function (r) { return r.status === 'pending'; }).length;
   var nIn = rows.filter(function (r) { return r.status === 'imported'; }).length;
   var nRej = rows.filter(function (r) { return r.status === 'rejected'; }).length;
-  var players = {};
+  /* R174h 选手数含被填报舞伴：只作为舞伴出现、没有自己报名行的人同样上场比赛 */
+  var rowNames = {};
+  var partnerNames = {};
   rows.forEach(function (r) {
-    if (r.status !== 'rejected') players[normName(r.name) + '|' + normName(r.contact_phone)] = 1;
+    if (r.status === 'rejected') return;
+    var n0 = normName(r.name);
+    rowNames[n0] = 1;
+    if (r.partner) partnerNames[normName(r.partner)] = 1;
   });
+  var rowPlayers = Object.keys(rowNames).length;
+  var partnerOnly = Object.keys(partnerNames).filter(function (n) { return !rowNames[n]; }).length;
   var conflictN = conflictEntries().length;
   var nNoGender = rows.filter(function (r) { return r.status !== 'rejected' && r.gender !== '男' && r.gender !== '女'; }).length;
   document.getElementById('rv-stats').innerHTML =
-    '<div class="rv-stat-big"><b>' + rows.length + '</b><span>报名条目</span></div>' +
-    '<div class="rv-stat-big"><b>' + Object.keys(players).length + '</b><span>选手</span></div>' +
+    '<div class="rv-stat-big"><b>' + rows.length + '</b><span>报名项次</span></div>' +
+    '<div class="rv-stat-big"><b>' + (rowPlayers + partnerOnly) + '</b><span>选手' + (partnerOnly ? '（含舞伴 ' + partnerOnly + '）' : '') + '</span></div>' +
     '<div class="rv-stat-big' + (nPend ? ' warn' : '') + '"><b>' + nPend + '</b><span>待审核</span></div>' +
     '<div class="rv-stat-big"><b>' + nIn + '</b><span>已入名单</span></div>' +
     '<div class="rv-stat-big muted"><b>' + nRej + '</b><span>未通过</span></div>' +
