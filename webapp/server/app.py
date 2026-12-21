@@ -3743,7 +3743,13 @@ def _generate_project_schedule(conn, competition_id, project_code, cfg):
                     "INSERT INTO events(competition_id, code, name, project_code, round, scoring_type, advancement_count, team_mode) "
                     "VALUES(?,?,?,?,?,?,?,?)",
                     (competition_id, code, name, cd["code"], ri + 1, styp, adv, team_mode))
-                for k, dname in enumerate(_infer_dances(cd["name"])):
+                # R174j 场次舞种以项目 dances 为准（推断仅兜底）——此前按名称推断，
+                # C组/A组/B组 被推断成标准舞系舞种，大类徽标与场次舞种随之错误
+                pd_row = conn.execute(
+                    "SELECT dances FROM projects WHERE competition_id=? AND code=?",
+                    (competition_id, cd["code"])).fetchone()
+                pd = [x.strip() for x in ((pd_row[0] if pd_row else "") or "").split(",") if x.strip()]
+                for k, dname in enumerate(pd or _infer_dances(cd["name"])):
                     conn.execute("INSERT INTO event_dances(event_id, name, ord) VALUES(?,?,?)", (cur.lastrowid, dname, k))
                 g_nums = [num for num, _ in g]
                 for num in g_nums:
@@ -7078,10 +7084,13 @@ async def api_run_order_get(competition_id: int, request: Request = None):
     category/is_group/is_showcase 为编排维度（R147）。"""
     require_admin(request)
     _comp_or_404(competition_id)
+    conn = db.get_db()
     items = []
+    pcats = {r["code"]: (r["category"] or "").strip() for r in db.rows(conn.execute(
+        "SELECT code, category FROM projects WHERE competition_id=?", (competition_id,)))}
     for e in _pending_events(competition_id):
         rs = _roster_set(e["id"])
-        d0 = _event_dims(e["name"], dances_of(e["id"]), len(rs))
+        d0 = _event_dims(e["name"], dances_of(e["id"]), len(rs), pcats.get(e["project_code"], ""))
         items.append({"ceid": e["id"], "code": e["code"], "name": e["name"],
                       "project": e["project_code"], "round": e["round"],
                       "run_seq": e["run_seq"], "roster": sorted(rs), **d0})
@@ -7363,15 +7372,25 @@ _SHOWCASE_KEYWORDS = ("队列舞", "团体舞", "集体舞")
 _GROUP_KEYWORDS = _SHOWCASE_KEYWORDS + ("集体", "六人", "八人")
 
 
-def _event_dims(name, dances, roster_n):
+def _event_dims(name, dances, roster_n, category=""):
     """场次编排维度：{"category": 大类, "is_group": 集体项目, "is_showcase": 表演型（压轴）}。
-    名称+舞种含 队列舞/团体舞/集体舞 → 表演型；含 集体/六人/八人 → 集体（人数>8 对才判表演型）。"""
+    名称+舞种含 队列舞/团体舞/集体舞 → 表演型；含 集体/六人/八人 → 集体（人数>8 对才判表演型）。
+    R174j 大类优先取项目 category 字段（设项时的类别，如 交谊舞/标准舞/拉丁舞），仅缺省时
+    才按舞种关键词推断——组合项目（C组/A组/B组）的推断舞种是标准舞系，会把交谊舞/拉丁
+    的组合项目误标成摩登。"""
     txt = " ".join([str(name or "")] + [str(d) for d in (dances or [])])
     explicit = any(k in txt for k in _SHOWCASE_KEYWORDS)
     is_group = explicit or any(k in txt for k in _GROUP_KEYWORDS)
     showcase = is_group and (explicit or roster_n > 8)
     cat = "其他"
-    if not is_group:
+    cat0 = str(category or "").strip()
+    if cat0.startswith("交谊舞"):
+        cat = "交谊舞"
+    elif cat0.startswith("拉丁"):
+        cat = "拉丁"
+    elif cat0.startswith("标准舞"):
+        cat = "摩登"
+    if cat == "其他" and not is_group:
         for kw in sorted(_KW_CATEGORY, key=len, reverse=True):
             if kw in txt:
                 cat = _KW_CATEGORY[kw]
