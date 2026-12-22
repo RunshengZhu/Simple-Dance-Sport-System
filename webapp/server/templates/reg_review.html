@@ -487,7 +487,9 @@ document.getElementById('rv-projects').addEventListener('click', function (e) {
     if (!confirm('删除该条报名？此操作不可恢复（区别于驳回留痕）。')) return;
     REG_BUSY = true;
     api('POST', '/api/events/' + CID + '/registrations/' + rid0 + '/delete', {})
-      .then(function () { toast('已删除', 'ok'); location.reload(); })
+      .then(function (r) {
+        if (r && r.warning) toast(r.warning, 'ok');
+        location.reload(); })
       .catch(function (e2) { REG_BUSY = false; toast(e2.message, 'err'); });
     return;
   }

@@ -6468,28 +6468,38 @@ async def api_registration_delete(competition_id: int, reg_id: int, request: Req
         (competition_id, reg_id)).fetchone())
     if not row:
         raise HTTPException(status_code=404, detail="报名条目不存在")
+    warn = None
     if row["status"] == "imported":
         c_row = db.rowdict(conn.execute(
             "SELECT number FROM competitors WHERE competition_id=? AND name=? AND project_code=?",
             (competition_id, row["name"], row["projects"])).fetchone())
         if c_row:
-            refs = conn.execute(
-                "SELECT COUNT(*) c FROM event_competitors ec JOIN events e ON e.id=ec.event_id "
-                "WHERE ec.competitor_number=? AND e.competition_id=?",
-                (c_row["number"], competition_id)).fetchone()["c"]
-            if refs:
+            # 已有评分记录的背号不可删（成绩数据不可丢）——走成绩撤销流程
+            scored = conn.execute(
+                "SELECT COUNT(*) c FROM score_records sr WHERE sr.event_id IN "
+                "(SELECT id FROM events WHERE competition_id=? AND project_code=?) AND sr.competitor_number=?",
+                (competition_id, row["projects"], c_row["number"])).fetchone()["c"]
+            if scored:
                 raise HTTPException(status_code=400,
-                                    detail="该条目已编入且场次已编排，无法直接删除——请通过退赛流程处理")
+                                    detail="该条目已有评分记录，删除将影响已出成绩——请先在成绩中心撤销后再删除")
+            # R174l 场次保持不变：仅把该背号从本项目的上场名单移除（此前直接拒绝，
+            # 生成赛程后报名管理被阻断）。未开赛的场次移除安全；开赛中的场次
+            # 移除后该背号不再出现在后续检录/评分，已出成绩不受影响。
+            conn.execute(
+                "DELETE FROM event_competitors WHERE competitor_number=? AND event_id IN "
+                "(SELECT id FROM events WHERE competition_id=? AND project_code=?)",
+                (c_row["number"], competition_id, row["projects"]))
             conn.execute(
                 "DELETE FROM competitors WHERE competition_id=? AND name=? AND project_code=?",
                 (competition_id, row["name"], row["projects"]))
+            warn = "已同步从本项目上场名单移除（背号 %s，场次未变动）" % c_row["number"]
     conn.execute("DELETE FROM registrations WHERE competition_id=? AND id=?", (competition_id, reg_id))
     conn.commit()
     _audit(_actor_name(s), "reg_delete", "comp:{0}:reg:{1}".format(competition_id, reg_id),
-           "删除 {0}（{1}）项目 {2}，原状态 {3}".format(
-               row["name"], row["contact_phone"] or "-", row["projects"], row["status"]),
-           _client_ip(request))
-    return {"ok": True}
+           "删除 {0}（{1}）项目 {2}，原状态 {3}{4}".format(
+               row["name"], row["contact_phone"] or "-", row["projects"], row["status"],
+               "｜" + warn if warn else ""), _client_ip(request))
+    return {"ok": True, "warning": warn}
 
 
 @app.post("/api/events/{competition_id}/registrations/review")
