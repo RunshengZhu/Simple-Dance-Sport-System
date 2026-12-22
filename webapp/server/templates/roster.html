@@ -29,7 +29,14 @@ document.getElementById('roster-convert').onclick = async function () {
 </script>
 {% endif %}
 <div class="card" id="import-card">
-  <b>导入选手（报名总表 CSV / Excel）</b>
+  <b>导入 / 导出</b>
+  <div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap;align-items:center">
+    <a class="btn small" href="/api/events/{{ comp.id }}/exports/roster?format=pdf" download>导出名单 PDF（按项目）</a>
+    <a class="btn small secondary" href="/api/events/{{ comp.id }}/exports/competitors?format=csv" download>导出 CSV（可回导）</a>
+    <span class="muted">导出内容 = 审核通过自动编入后的名单（按项目分组）。</span>
+  </div>
+  <details>
+  <summary><b>导入选手（报名总表 CSV / Excel）</b></summary>
   <p class="muted" style="margin:4px 0 8px">列：背番号（列名填「背番号」或「背号」均可；界面显示为「背号」）、姓名、学校/单位、项目编号（可多行同号=报多项）、选手身份、搭档姓名、搭档单位、搭档身份。
      <a href="/api/events/{{ comp.id }}/import-template/competitors" download>下载模板</a></p>
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -38,6 +45,7 @@ document.getElementById('roster-convert').onclick = async function () {
     <span id="msg-competitors" class="muted"></span>
   </div>
   <div id="rep-competitors"></div>
+  </details>
 </div>
 <div class="card">
   {# R174g 统一视图：参赛名单（按项目，全量）为主视图；按场次为辅助视角 #}

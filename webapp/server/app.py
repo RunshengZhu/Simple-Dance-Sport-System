@@ -7428,6 +7428,66 @@ def _project_display_names(conn, competition_id):
     return out
 
 
+@app.get("/api/events/{competition_id}/exports/roster")
+async def api_roster_export_pdf(competition_id: int, request: Request = None):
+    """R174k 参赛名单 PDF 导出（管理页即取即用）：按项目分组的名单表
+    （背号/选手/单位/搭档/搭档单位），数据即「审核通过自动编入」后的名单。全程只读。"""
+    from datetime import datetime as _dt
+    require_admin(request)
+    comp = _comp_or_404(competition_id)
+    conn = db.get_db()
+    entries = db.rows(conn.execute(
+        "SELECT number, project_code, name, partner, partner_unit, unit FROM competitors WHERE competition_id=? "
+        "ORDER BY project_code, CAST(number AS INTEGER), number", (competition_id,)))
+    names = _project_display_names(conn, competition_id)
+    from reportlab.lib.pagesizes import A4
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.enums import TA_CENTER, TA_LEFT
+    from reportlab.lib import colors
+
+    ok_font = _PdfFont.register()
+    fname = "chinese" if ok_font else "Helvetica"
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36)
+    title_style = ParagraphStyle("T", fontName=fname, fontSize=16, alignment=TA_CENTER, spaceAfter=4)
+    sub_style = ParagraphStyle("S", fontName=fname, fontSize=9, alignment=TA_CENTER, color="#555555", spaceAfter=10)
+    head_style = ParagraphStyle("H", fontName=fname, fontSize=12, alignment=TA_LEFT, spaceBefore=10, spaceAfter=4)
+
+    story = [
+        Paragraph("参赛名单 · " + comp["name"], title_style),
+        Paragraph("截至 %s · %d 个项目 · %d 条参赛条目（审核通过自动编入）" % (
+            _dt.now().strftime("%Y-%m-%d"), len({e["project_code"] for e in entries}), len(entries)), sub_style),
+        Spacer(1, 6),
+    ]
+    by_proj = {}
+    for e in entries:
+        by_proj.setdefault(e["project_code"], []).append(e)
+    t_style = TableStyle([
+        ("FONTNAME", (0, 0), (-1, -1), fname),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#efece6")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#c9c2b6")),
+        ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+    ])
+    for code in sorted(by_proj, key=lambda x: (len(x) > 1, x)):
+        rows0 = by_proj[code]
+        story.append(Paragraph("%s · %s（%d 条）" % (code, names.get(code, code), len(rows0)), head_style))
+        data = [["背号", "选手", "单位", "舞伴", "舞伴单位"]]
+        for r0 in rows0:
+            data.append([r0["number"] or "", r0["name"] or "", r0["unit"] or "",
+                         r0["partner"] or "", r0["partner_unit"] or ""])
+        t = Table(data, colWidths=[46, 96, 120, 96, 130], style=t_style, repeatRows=1)
+        story.append(t)
+    if not entries:
+        story.append(Paragraph("名单为空——报名审核通过后自动编入本名单。", normal_style))
+    doc.build(story)
+    buf.seek(0)
+    return Response(content=buf.getvalue(), media_type="application/pdf",
+                    headers={"Content-Disposition": "attachment; filename=roster-%d.pdf" % competition_id})
+
+
 @app.get("/api/events/{competition_id}/exports/competitors")
 async def api_competitors_export(competition_id: int, request: Request = None, format: str = "csv"):
     """R87 报名总表导出（唯一格式，可回导）：CSV/Excel 9 列（含扩展字段 选手身份/搭档身份，如 新生/老带新）/ Excel 双工作表（报名总表 + 跨单位搭档）。

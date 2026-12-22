@@ -255,6 +255,16 @@ def test_admin_delete_registration(env):
     assert r.status_code == 404, r.text
 
 
+def test_roster_pdf_export(env):
+    """R174k 参赛名单 PDF 导出：按项目分组的名单 PDF（审核通过自动编入后的名单）。"""
+    cid = env["cid"]
+    r = req("GET", "/api/events/%d/exports/roster?format=pdf" % cid, role="admin")
+    assert r.status_code == 200, r.status_code
+    assert r.headers["content-type"].startswith("application/pdf"), r.headers
+    assert r.content[:4] == b"%PDF", r.content[:8]
+    assert len(r.content) > 1000, len(r.content)
+
+
 def test_overview_reg_counts(env):
     """R173d 总览报名计数与实际报名一致（不再错用正式名单表）。"""
     cid = env["cid"]
