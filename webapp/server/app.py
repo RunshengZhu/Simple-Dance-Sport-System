@@ -7450,6 +7450,26 @@ async def api_roster_export_pdf(competition_id: int, request: Request = None):
         "SELECT number, project_code, name, partner, partner_unit, unit FROM competitors WHERE competition_id=? "
         "ORDER BY project_code, CAST(number AS INTEGER), number", (competition_id,)))
     names = _project_display_names(conn, competition_id)
+    # R174m 双人组合男生在前：按报名性别交换显示顺序（背号归属不变）
+    g_by_name = {}
+    for r0 in db.rows(conn.execute(
+            "SELECT name, gender FROM registrations WHERE competition_id=? AND gender IN ('男','女')",
+            (competition_id,))):
+        g_by_name[_reg_norm(r0["name"])] = r0["gender"]
+    pg_by_name = {}
+    for r0 in db.rows(conn.execute(
+            "SELECT partner, partner_gender FROM registrations WHERE competition_id=? "
+            "AND partner!='' AND partner_gender IN ('男','女')", (competition_id,))):
+        pg_by_name.setdefault(_reg_norm(r0["partner"]), r0["partner_gender"])
+
+    def pair_display(r0):
+        nm, pt = r0["name"] or "", r0["partner"] or ""
+        gx = g_by_name.get(_reg_norm(nm), "")
+        gy = g_by_name.get(_reg_norm(pt), "") or pg_by_name.get(_reg_norm(pt), "")
+        nm_u, pt_u = r0["unit"] or "", r0["partner_unit"] or ""
+        if gx == "女" and gy == "男":
+            return pt, nm, pt_u, nm_u   # 男前女后
+        return nm, pt, nm_u, pt_u
     from reportlab.lib.pagesizes import A4
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
     from reportlab.lib.styles import ParagraphStyle
@@ -7484,10 +7504,10 @@ async def api_roster_export_pdf(competition_id: int, request: Request = None):
     for code in sorted(by_proj, key=lambda x: (len(x) > 1, x)):
         rows0 = by_proj[code]
         story.append(Paragraph("%s · %s（%d 条）" % (code, names.get(code, code), len(rows0)), head_style))
-        data = [["背号", "选手", "单位", "舞伴", "舞伴单位"]]
+        data = [["背号", "选手（男前）", "单位", "舞伴（女后）", "舞伴单位"]]
         for r0 in rows0:
-            data.append([r0["number"] or "", r0["name"] or "", r0["unit"] or "",
-                         r0["partner"] or "", r0["partner_unit"] or ""])
+            nm, pt, nm_u, pt_u = pair_display(r0)
+            data.append([r0["number"] or "", nm, nm_u, pt, pt_u])
         t = Table(data, colWidths=[46, 96, 120, 96, 130], style=t_style, repeatRows=1)
         story.append(t)
     if not entries:
