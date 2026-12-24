@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% from "_comp_bar.html" import bar with context %}
 {% from "_reg_admin_head.html" import head %}
-{% block cid %}{{ comp.id }}{% include "_print_materials.html" %}
-{% endblock %}
+{% block cid %}{{ comp.id }}{% endblock %}
 {% block bodyclass %}body-wide{% endblock %}
 {% block bodyattrs %}data-ai="1"{% endblock %}
 {% block title %}报名管理 · {{ comp.name }}{% endblock %}
 {% block nav %}{% endblock %}
 {% block content %}
 {{ bar(comp, 'registrations') }}
+{% include "_print_materials.html" %}
 {{ head(comp, tab, '设置 · 入口 · 明细 · 编入') }}
 
 <div class="card" id="reg-settings">

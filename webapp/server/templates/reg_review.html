@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% from "_comp_bar.html" import bar with context %}
 {% from "_reg_admin_head.html" import head %}
-{% block cid %}{{ comp.id }}{% include "_print_materials.html" %}
-{% endblock %}
+{% block cid %}{{ comp.id }}{% endblock %}
 {% block bodyclass %}body-wide{% endblock %}
 {% block bodyattrs %}data-ai="1"{% endblock %}
 {% block title %}报名审核 · {{ comp.name }}{% endblock %}
 {% block nav %}{% endblock %}
 {% block content %}
 {{ bar(comp, 'registrations') }}
+{% include "_print_materials.html" %}
 {{ head(comp, tab, '总表 · 名单 · 审核') }}
 
 <div class="rv-stats" id="rv-stats"></div>
