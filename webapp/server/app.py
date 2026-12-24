@@ -3214,7 +3214,7 @@ def _maybe_auto_schedule(conn, competition_id):
 
 
 def _auto_schedule(conn, competition_id, replace=False):
-    """R81 按报项自动生成默认赛程：单人/双人项目 ≤8 人单场决赛（顺位法）；>8 人预赛（Mark制、晋级 8）+ 决赛（顺位法）。
+    """R81 按报项自动生成默认赛程：单人/双人项目 ≤7 人单场决赛（顺位法）；8 人及以上预赛（Mark制、晋级 8）+ 决赛（顺位法）。
     R158：集体项目（pform=group，团体舞/队列舞）无顺位概念——全程用「评分制」（预赛打分取前 N 晋级）。
     场次名取报项里的项目名称（projects 表），舞种默认华尔兹（管理员可在赛程编排调整）。
     replace=True 重建：仅当全部场次待赛（未开场/未发布）时允许。"""
@@ -3247,10 +3247,10 @@ def _auto_schedule(conn, competition_id, replace=False):
         group_styp = "评分制" if (p["pform"] or "") == "group" else None
         if group_styp:
             plan = ([("R1", "预赛", group_styp, 8, nums), ("R2", "决赛", group_styp, 0, [])]
-                    if len(nums) > 8 else [("R1", "决赛", group_styp, 0, nums)])
+                    if len(nums) >= 8 else [("R1", "决赛", group_styp, 0, nums)])
         else:
             plan = ([("R1", "预赛", "Mark制", 8, nums), ("R2", "决赛", "顺位法", 0, [])]
-                    if len(nums) > 8 else [("R1", "决赛", "顺位法", 0, nums)])
+                    if len(nums) >= 8 else [("R1", "决赛", "顺位法", 0, nums)])
         for suffix, rnd_name, styp, adv, roster in plan:
             cur = conn.execute(
                 "INSERT INTO events(competition_id, code, name, project_code, round, scoring_type, advancement_count, team_mode) "
@@ -7233,6 +7233,7 @@ async def api_runsheet_export(competition_id: int, request: Request = None, form
         ok_font = _PdfFont.register()
         fname = "chinese" if ok_font else "Helvetica"
         tl_starts, _tl_end = _sched_rows_startmap(competition_id)   # R174p 每场开赛时间估算
+        _emitted = False   # R174q 首个休息标记在第一场之前 = 开场/检录
         buf = io.BytesIO()
         doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36)
         title_style = ParagraphStyle("T", fontName=fname, fontSize=16, alignment=TA_CENTER, spaceAfter=4)
@@ -7255,11 +7256,13 @@ async def api_runsheet_export(competition_id: int, request: Request = None, form
         ])
         for ev in evs:
             if (ev.get("break_minutes") or 0) > 0:
-                story.append(Paragraph("—— 板块休息 %d 分钟 ——" % ev["break_minutes"], div_style))
+                br_note = ("—— 开场 / 检录 %d 分钟 ——" if not _emitted else "—— 板块休息 %d 分钟 ——") % ev["break_minutes"]
+                story.append(Paragraph(br_note, div_style))
             roster = db.rows(conn.execute(
                 "SELECT competitor_number FROM event_competitors WHERE event_id=? ORDER BY id", (ev["id"],)))
             if not roster:
                 continue
+            _emitted = True
             names0 = _display_names(conn, competition_id, ev["project_code"])
             units0 = {c["number"]: (c["unit"] or "") for c in db.rows(conn.execute(
                 "SELECT number, unit FROM competitors WHERE competition_id=?", (competition_id,)))}
@@ -7424,6 +7427,24 @@ def _clean_round_words(name):
 # 无命中兜底华尔兹（管理员可在场次编辑/赛程导入调整）。关键词长词优先，
 # 避免「交谊舞伦巴」被截成「伦巴」、「维也纳华尔兹」被截成「华尔兹」。
 _COMBO_DANCES = {"A三项": ["平四", "慢三", "交谊舞伦巴"], "B两项": ["平四", "交谊舞伦巴"]}
+# R174q 组合组别舞种（赛程默认生成用）：名称含「大类 + A/B/C 组」的组合项目按此取全套舞种，
+# 此前组合项目会回退单支华尔兹（漏舞种导致评分页缺入口、时长按 1 舞估算）。
+_GROUP_COMBO_DANCES = {
+    ("标准舞", "A组"): ["华尔兹", "维也纳华尔兹", "狐步", "探戈", "快步"],
+    ("标准舞", "B组"): ["华尔兹", "探戈", "狐步", "快步"],
+    ("标准舞", "C组"): ["华尔兹", "探戈", "快步"],
+    ("摩登", "A组"): ["华尔兹", "维也纳华尔兹", "狐步", "探戈", "快步"],
+    ("摩登", "B组"): ["华尔兹", "探戈", "狐步", "快步"],
+    ("摩登", "C组"): ["华尔兹", "探戈", "快步"],
+    ("交谊舞", "B组"): ["交谊舞平四", "交谊舞慢三", "交谊舞伦巴"],
+    ("交谊舞", "C组"): ["交谊舞平四", "交谊舞伦巴"],
+    ("拉丁舞", "A组"): ["桑巴", "恰恰", "伦巴", "斗牛", "牛仔"],
+    ("拉丁舞", "B组"): ["桑巴", "恰恰", "伦巴", "牛仔"],
+    ("拉丁舞", "C组"): ["恰恰", "伦巴", "牛仔"],
+    ("拉丁", "A组"): ["桑巴", "恰恰", "伦巴", "斗牛", "牛仔"],
+    ("拉丁", "B组"): ["桑巴", "恰恰", "伦巴", "牛仔"],
+    ("拉丁", "C组"): ["恰恰", "伦巴", "牛仔"],
+}
 _DANCE_KEYWORDS = ["维也纳华尔兹", "交谊舞伦巴", "华尔兹", "探戈", "狐步", "快步",
                    "恰恰", "伦巴", "牛仔", "桑巴", "斗牛",
                    "平四", "慢三", "快三", "慢四", "吉特巴",
@@ -7472,6 +7493,13 @@ def _infer_dances(project_name):
     name = str(project_name or "").replace(" ", "").replace("　", "")
     for key, dances in _COMBO_DANCES.items():
         if key in name:
+            return list(dances)
+    m_cat = re.search(r"(标准舞|摩登舞|交谊舞|拉丁舞|摩登|拉丁)", name)
+    m_grp = re.search(r"([ABC])组", name)
+    if m_cat and m_grp:
+        cat = "摩登" if m_cat.group(1) == "摩登舞" else m_cat.group(1)
+        dances = _GROUP_COMBO_DANCES.get((cat, m_grp.group(1) + "组"))
+        if dances:
             return list(dances)
     for kw in sorted(_DANCE_KEYWORDS, key=len, reverse=True):
         if kw in name:
@@ -7788,7 +7816,7 @@ async def api_sched_pdf_export(competition_id: int, request: Request = None):
         r_i = len(data)
         hm = _sched_hm(row["start"])
         if row["kind"] == "break":
-            br_label = "※ 杂项准备（检录）" if row.get("pre") else "※ 休息（%d 分钟）" % row["minutes"]
+            br_label = "※ 开场 / 检录" if row.get("pre") else "※ 休息（%d 分钟）" % row["minutes"]
             data.append(["第%d场" % row["seq"], hm, "", br_label, "", "", "", ""])
         elif row["kind"] == "end":
             data.append(["第%d场" % row["seq"], hm, "", "※ 比赛结束", "", "", "", ""])
