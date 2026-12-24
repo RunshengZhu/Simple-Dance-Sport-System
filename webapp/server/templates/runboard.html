@@ -164,6 +164,7 @@ function render() {
       '<span class="rb-seq">第' + seq + '场</span>' +
       '<span class="rb-main" onclick="toggleDetail(' + e.id + ')">' +
       '<span class="rb-name">' + esc(e.name) + '</span>' + stTag(e.status) +
+      (e.break_minutes ? ' <span class="tag acc">本场前休息 ' + e.break_minutes + ' 分钟</span>' : '') +
 
       '<span class="ev-code-mini" title="系统内部编号（仅管理页显示）">' + esc(e.code) + '</span>' +
       '</span>' +

@@ -1089,6 +1089,7 @@ async def schedule_page(request: Request, competition_id: int):
                    "dances": dances, "scoring_type": ev["scoring_type"],
                    "advancement_count": ev["advancement_count"], "status": ev["status"],
                    "published": ev["published"], "run_seq": ev["run_seq"],
+                   "break_minutes": ev["break_minutes"],
                    "roster": [str(x) for x in range(n)] or [], "roster_n": n})
     # 序列化友好的结构：{proj: [{round, count, all_done, events:[...]}]}
     tree2 = {}
@@ -7252,16 +7253,15 @@ async def api_runsheet_export(competition_id: int, request: Request = None, form
             ("LEFTPADDING", (0, 0), (-1, -1), 6),
         ])
         for ev in evs:
+            if (ev.get("break_minutes") or 0) > 0:
+                story.append(Paragraph("—— 板块休息 %d 分钟 ——" % ev["break_minutes"], div_style))
             roster = db.rows(conn.execute(
                 "SELECT competitor_number FROM event_competitors WHERE event_id=? ORDER BY id", (ev["id"],)))
             if not roster:
-                if not (ev["project_code"] or "").strip():
-                    story.append(Paragraph("—— " + (ev["name"] or "板块休息") + " ——", div_style))
                 continue
             names0 = _display_names(conn, competition_id, ev["project_code"])
             units0 = {c["number"]: (c["unit"] or "") for c in db.rows(conn.execute(
                 "SELECT number, unit FROM competitors WHERE competition_id=?", (competition_id,)))}
-            round_txt = "预赛" if ev["round"] and "预" in (ev["name"] or "") else ("决赛" if ev["round"] else "")
             story.append(Paragraph("%s（%s · %s）" % (ev["name"], ev["code"], ev["scoring_type"] or ""), head_style))
             data = [["出场", "背号", "选手 / 组合", "单位"]]
             for oi, r0 in enumerate(roster, 1):
@@ -7281,6 +7281,8 @@ async def api_runsheet_export(competition_id: int, request: Request = None, form
         w.writerow(["出场序", "场次编号", "场次名称", "背番号", "选手 / 组合", "单位"])
         for bi, b in enumerate(blocks, 1):
             ev = b["ev"]
+            if (ev.get("break_minutes") or 0) > 0:
+                w.writerow(["——", "", "板块休息 %d 分钟" % ev["break_minutes"], "", "", ""])
             for oi, num in enumerate(b["nums"], 1):
                 w.writerow([oi, ev["code"], ev["name"], num,
                             b["names"].get(num, ""), b["units"].get(num, "")])
@@ -7291,6 +7293,8 @@ async def api_runsheet_export(competition_id: int, request: Request = None, form
     body = []
     for bi, b in enumerate(blocks, 1):
         ev = b["ev"]
+        if (ev.get("break_minutes") or 0) > 0:
+            body.append("<p style='text-align:center;color:#8a1f1f;font-weight:bold;margin:1.4em 0'>—— 板块休息 %d 分钟 ——</p>" % ev["break_minutes"])
         rows = "".join("<tr><td>{0}</td><td>{1}</td><td>{2}</td><td>{3}</td></tr>".format(
             oi, num, b["names"].get(num, ""), b["units"].get(num, "")) for oi, num in enumerate(b["nums"], 1))
         body.append("<h2>{0}. {1}（{2} · {3}）</h2>"

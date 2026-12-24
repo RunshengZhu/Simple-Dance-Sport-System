@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS events (
     advancement_rule TEXT DEFAULT 'all_tied_advance',
     status TEXT DEFAULT 'pending',
     published INTEGER DEFAULT 0,
+    break_minutes INTEGER DEFAULT 0,           -- R174n：板块间休息（本场开赛前休息 N 分钟）
     UNIQUE(competition_id, code)
 );
 CREATE TABLE IF NOT EXISTS event_dances (
@@ -219,7 +220,10 @@ def init_db():
             conn.execute("ALTER TABLE registrations ADD COLUMN gender TEXT DEFAULT ''")   # R143：性别
         if "partners" not in reg_cols:
             conn.execute("ALTER TABLE registrations ADD COLUMN partners TEXT DEFAULT ''")   # R171m：按项目舞伴（JSON：项目编号→搭档姓名；覆盖 partner 缺省列）
-        if "partner_gender" not in reg_cols:
+    ev_cols2 = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
+    if "break_minutes" not in ev_cols2:
+        conn.execute("ALTER TABLE events ADD COLUMN break_minutes INTEGER DEFAULT 0")   # R174n：板块间休息（本场开赛前休息 N 分钟）
+    if "partner_gender" not in reg_cols:
             conn.execute("ALTER TABLE registrations ADD COLUMN partner_gender TEXT DEFAULT ''")   # R173h：被填报舞伴的性别（总表男前女后排序）
     user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
     if "pw_plain" not in user_cols:

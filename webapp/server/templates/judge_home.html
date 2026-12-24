@@ -30,6 +30,7 @@
 {% for a in schedule %}
 <div class="card jh-card {% if a.status == 'scoring' %}jh-scoreable{% endif %}" data-st="{{ a.status }}" data-mine="{{ 1 if a.my_done else 0 }}">
   <h2><span class="st-seq">{{ a.run_seq or "—" }}</span>{{ a.name }}
+    {% if a.break_minutes %}<span class="tag acc">本场前休息 {{ a.break_minutes }} 分钟</span>{% endif %}
     {% if a.status == 'scoring' %}<span class="tag acc">● 评分中</span>
     {% elif a.status == 'published' %}<span class="tag ok">已发布</span>
     {% elif a.status == 'calculated' %}<span class="tag acc">已计算</span>
