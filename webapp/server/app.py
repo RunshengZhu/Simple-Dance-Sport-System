@@ -7648,9 +7648,10 @@ async def api_judges_export(competition_id: int, request: Request = None):
                              headers={"Content-Disposition": 'attachment; filename="judges-{0}.csv"'.format(competition_id)})
 
 
-# R174p 赛程时间估算（参考精雀赛事总表口径）：
-# 第1轮每舞 4 分钟（人数多、需检录分组），半决赛/决赛每舞 2 分钟；多舞项目按舞种数累计。
-# break_minutes 挂板块首场 = 该场之前插入休息行（时长即休息分钟数）。时间纯展示估算，不落库。
+# R174q 赛程时间估算（精雀口径简化版）：每舞一律 2 分钟，多舞项目按舞种数累计；
+# break_minutes 挂板块首场 = 该场之前插入休息行（时长即休息分钟数）。
+# 首个休息行在第一场之前 = 前面杂项（检录准备）时间；无开幕式/闭幕式环节。
+# 时间纯展示估算，不落库。
 _DANCE_ABBR = {"华尔兹": "W", "维也纳华尔兹": "VW", "探戈": "T", "狐步": "F", "快步": "Q",
                "恰恰": "C", "伦巴": "R", "交谊舞伦巴": "R", "桑巴": "S", "牛仔": "J", "斗牛": "P"}
 
@@ -7671,8 +7672,8 @@ def _sched_round_label(round_no, max_round):
     return "半决赛" if round_no < max_round else "决赛"
 
 
-def _sched_est_minutes(round_no, ndances):
-    return (4 if (round_no or 1) <= 1 else 2) * max(1, ndances)
+def _sched_est_minutes(ndances):
+    return 2 * max(1, ndances)   # R174q 每舞 2 分钟
 
 
 def _sched_rows(competition_id, start_min=16 * 60):
@@ -7692,7 +7693,8 @@ def _sched_rows(competition_id, start_min=16 * 60):
     for ev in evs:
         if (ev["break_minutes"] or 0) > 0:
             seq += 1
-            rows.append({"kind": "break", "seq": seq, "start": cur, "minutes": ev["break_minutes"]})
+            rows.append({"kind": "break", "seq": seq, "start": cur, "minutes": ev["break_minutes"],
+                         "pre": not any(r["kind"] == "race" for r in rows)})
             cur += ev["break_minutes"]
         dances = [r["name"] for r in db.rows(conn.execute(
             "SELECT name FROM event_dances WHERE event_id=? ORDER BY ord", (ev["id"],)))]
@@ -7704,7 +7706,7 @@ def _sched_rows(competition_id, start_min=16 * 60):
                      "round_label": _sched_round_label(r_no, max_round.get(ev["project_code"] or "", 1)),
                      "music": music, "next": ""})
         seq_of[(ev["project_code"] or "", r_no)] = seq
-        cur += _sched_est_minutes(r_no, len(dances))
+        cur += _sched_est_minutes(len(dances))
     for row in rows:
         if row["kind"] == "race":
             nxt = seq_of.get((row["ev"]["project_code"] or "", _sched_round_int(row["ev"]["round"]) + 1))
@@ -7786,7 +7788,8 @@ async def api_sched_pdf_export(competition_id: int, request: Request = None):
         r_i = len(data)
         hm = _sched_hm(row["start"])
         if row["kind"] == "break":
-            data.append(["第%d场" % row["seq"], hm, "", "※ 休息（%d 分钟）" % row["minutes"], "", "", "", ""])
+            br_label = "※ 杂项准备（检录）" if row.get("pre") else "※ 休息（%d 分钟）" % row["minutes"]
+            data.append(["第%d场" % row["seq"], hm, "", br_label, "", "", "", ""])
         elif row["kind"] == "end":
             data.append(["第%d场" % row["seq"], hm, "", "※ 比赛结束", "", "", "", ""])
         else:
