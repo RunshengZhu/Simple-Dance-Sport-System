@@ -7567,10 +7567,8 @@ def _project_display_names(conn, competition_id):
 
 
 def _numbers_table(conn, competition_id):
-    """R174t 背号对照表数据：背号规则=双人项目归男生、单人项目归本人。
-    同一号兼报单人+双人时拆两行（各归其主）；双人行男生在前（女前男后交换，背号数据不变）。
-    数字号在前、T 队伍号在后；发放背号现场核对用。"""
-    g_map = _gender_by_name(conn, competition_id)
+    """R174t 背号对照表数据：背号规则=双人项目归男生、单人项目归本人（名单数据已按此归号）。
+    一号一行：持号人 + 全部搭档 + 全部报名项目；数字号在前、T 队伍号在后。"""
     pn = {r["code"]: r["name"] for r in db.rows(conn.execute(
         "SELECT code, name FROM projects WHERE competition_id=?", (competition_id,)))}
     agg = {}
@@ -7580,41 +7578,18 @@ def _numbers_table(conn, competition_id):
         if not num:
             continue
         d = agg.setdefault(num, {"num": num, "name": (r["name"] or "").strip(),
-                                 "unit": (r["unit"] or "").strip(),
-                                 "solo": set(), "pair": set(), "partners": []})
-        pc = r["project_code"] or ""
+                                 "unit": (r["unit"] or "").strip(), "projects": set(), "partners": []})
+        d["projects"].add(r["project_code"] or "")
         pt = (r["partner"] or "").strip()
-        if pt:
-            if pc not in [x[0] for x in d["pair"]]:
-                d["partners"].append((pc, pt))
-            d["pair"].add(pc)
-        else:
-            d["solo"].add(pc)
+        if pt and pt not in d["partners"]:
+            d["partners"].append(pt)
     out = []
     for d in agg.values():
-        def _male_first_pair(partner):
-            nm = d["name"]
-            if nm and g_map.get(_reg_norm(nm), "") == "女" and g_map.get(_reg_norm(partner), "") == "男":
-                return partner, nm   # 双人项目号归男生：男生在前
-            return nm, partner
-        unit = d["unit"]
-        if d["solo"]:
-            out.append({"num": d["num"], "holder": d["name"], "partner": "", "unit": unit,
-                        "form": "单人", "proj_names": [pn.get(p, p) for p in sorted(d["solo"])],
-                        "proj_n": len(d["solo"]), "is_team": d["num"].startswith("T")})
-        if d["pair"]:
-            first_partner = d["partners"][0][1] if d["partners"] else ""
-            holder, partner = _male_first_pair(first_partner)
-            extra = [pt for _, pt in d["partners"][1:] if pt != first_partner]
-            out.append({"num": d["num"], "holder": holder, "partner": partner, "unit": unit,
-                        "form": "双人", "proj_names": [pn.get(p, p) for p in sorted(d["pair"])],
-                        "proj_n": len(d["pair"]), "is_team": d["num"].startswith("T"),
-                        "extra_partners": extra})
-        if not d["solo"] and not d["pair"]:
-            out.append({"num": d["num"], "holder": d["name"], "partner": "", "unit": unit,
-                        "form": "单人", "proj_names": [], "proj_n": 0, "is_team": d["num"].startswith("T")})
-    out.sort(key=lambda d: (d["is_team"], int(d["num"]) if d["num"].isdigit() else 10 ** 9, d["num"],
-                            0 if d["form"] == "单人" else 1))
+        projs = sorted(p for p in d["projects"] if p)
+        out.append({"num": d["num"], "name": d["name"], "partners": d["partners"], "unit": d["unit"],
+                    "proj_names": [pn.get(p, p) for p in projs], "proj_n": len(projs),
+                    "is_team": d["num"].startswith("T")})
+    out.sort(key=lambda d: (d["is_team"], int(d["num"]) if d["num"].isdigit() else 10 ** 9, d["num"]))
     return out
 
 
@@ -7628,9 +7603,9 @@ async def api_numbers_export(competition_id: int, request: Request = None, forma
     if format == "csv":
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["背番号", "归属人（双人=男生/单人=本人）", "搭档", "单位", "形式", "报名项目数", "报名项目"])
+        w.writerow(["背番号", "持号人", "搭档", "单位", "报名项目数", "报名项目"])
         for d in rows:
-            w.writerow([d["num"], d["holder"], d["partner"], d["unit"], d["form"],
+            w.writerow([d["num"], d["name"], "、".join(d["partners"]), d["unit"],
                         d["proj_n"], "、".join(d["proj_names"])])
         return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="numbers-%d.csv"' % competition_id})
@@ -7648,19 +7623,15 @@ async def api_numbers_export(competition_id: int, request: Request = None, forma
     cell = ParagraphStyle("C", fontName=fname, fontSize=9, leading=12)
     cell_c = ParagraphStyle("CC", fontName=fname, fontSize=10, leading=13, alignment=TA_CENTER)
     story = [Paragraph(comp["name"] + " 背号对照表", ts),
-             Paragraph("共 %d 行 · 背号规则：双人项目归男生、单人项目归本人 · 同号兼报单人+双人拆两行 · 打印日期：%s" %
+             Paragraph("共 %d 个背号 · 背号规则：男生一人一号（双人项目用男生号），女生仅单人项目有本人号 · 打印日期：%s" %
                        (len(rows), time.strftime("%Y-%m-%d")), ss),
              Spacer(1, 4)]
-    data = [["背号", "归属人", "搭档", "单位", "形式", "报名项目"]]
+    data = [["背号", "持号人", "搭档", "单位", "报名项目"]]
     for d in rows:
-        partner = d["partner"]
-        if d.get("extra_partners"):
-            partner += "、".join([""] + d["extra_partners"])
-        data.append([Paragraph(d["num"], cell_c), Paragraph(d["holder"], cell),
-                     Paragraph(partner or "—", cell), Paragraph(d["unit"] or "—", cell),
-                     Paragraph(d["form"], cell_c),
+        data.append([Paragraph(d["num"], cell_c), Paragraph(d["name"], cell),
+                     Paragraph("、".join(d["partners"]) or "—", cell), Paragraph(d["unit"] or "—", cell),
                      Paragraph("、".join(d["proj_names"]) or "—", cell)])
-    t = Table(data, colWidths=[40, 105, 80, 78, 30, 182], style=TableStyle([
+    t = Table(data, colWidths=[40, 100, 110, 90, 175], style=TableStyle([
         ("FONTNAME", (0, 0), (-1, -1), fname), ("FONTSIZE", (0, 0), (-1, -1), 9),
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#efece6")),
         ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#c9c2b6")),
