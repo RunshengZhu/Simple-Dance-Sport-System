@@ -1022,6 +1022,19 @@ async def roster_page(request: Request, competition_id: int):
     teams = db.rows(conn.execute(
         "SELECT number, name, unit, project_code FROM competitors WHERE competition_id=? AND number LIKE 'T%' ORDER BY number",
         (competition_id,)))
+    # R174r 男前女后：双人组合按报名性别交换显示顺序（背号归属不变，与名单 PDF 一致）
+    g_map = _gender_by_name(conn, competition_id)
+
+    def _male_first(name, partner, unit, punit, role="", prole=""):
+        if name and partner and g_map.get(_reg_norm(name), "") == "女" \
+                and g_map.get(_reg_norm(partner), "") == "男":
+            return punit, unit, prole, role, partner, name   # 交换后：搭档在前
+        return unit, punit, role, prole, name, partner
+
+    for r0 in entries:
+        r0["unit"], r0["partner_unit"], r0["role"], r0["partner_role"], r0["name"], r0["partner"] = \
+            _male_first(r0.get("name"), r0.get("partner"), r0.get("unit"), r0.get("partner_unit"),
+                        r0.get("role"), r0.get("partner_role"))
     unit_stats = db.rows(conn.execute(
         "SELECT unit, COUNT(*) AS pairs FROM competitors WHERE competition_id=? AND number NOT LIKE 'T%' AND unit<>'' GROUP BY unit ORDER BY pairs DESC",
         (competition_id,)))
@@ -1042,13 +1055,12 @@ async def roster_page(request: Request, competition_id: int):
                 "SELECT name, unit, role, partner, partner_unit, partner_role FROM competitors "
                 "WHERE competition_id=? AND number=? ORDER BY project_code LIMIT 1",
                 (competition_id, n)).fetchone()
-            people.append({"number": n,
-                           "name": (c["name"] if c else "") or "",
-                           "unit": (c["unit"] if c else "") or "",
-                           "role": (c["role"] if c else "") or "",
-                           "partner": (c["partner"] if c else "") or "",
-                           "partner_unit": (c["partner_unit"] if c else "") or "",
-                           "partner_role": (c["partner_role"] if c else "") or ""})
+            u0, pu0, ro0, pro0, nm0, pt0 = _male_first(
+                (c["name"] if c else "") or "", (c["partner"] if c else "") or "",
+                (c["unit"] if c else "") or "", (c["partner_unit"] if c else "") or "",
+                (c["role"] if c else "") or "", (c["partner_role"] if c else "") or "")
+            people.append({"number": n, "name": nm0, "unit": u0, "role": ro0,
+                           "partner": pt0, "partner_unit": pu0, "partner_role": pro0})
         participants.append({"project": code, "name": names.get(code, code),
                              "seq": p["seq"], "people": people, "single": all(
                                  not (x["partner"] or x["partner_unit"]) for x in people)})
@@ -2576,6 +2588,21 @@ def _project_member_numbers(conn, competition_id: int, project_code: str):
     return {r["number"] for r in db.rows(conn.execute(q, args))}
 
 
+def _gender_by_name(conn, competition_id):
+    """R174r 姓名→性别映射（报名表口径）：本人 gender + 搭档 partner_gender。
+    男前女后显示专用——姓名归一化后取首见性别（报名行在前，搭档行兜底）。"""
+    g = {}
+    for r0 in db.rows(conn.execute(
+            "SELECT name, gender FROM registrations WHERE competition_id=? AND name!='' AND gender IN ('男','女')",
+            (competition_id,))):
+        g.setdefault(_reg_norm(r0["name"]), r0["gender"])
+    for r0 in db.rows(conn.execute(
+            "SELECT partner, partner_gender FROM registrations WHERE competition_id=? "
+            "AND partner!='' AND partner_gender IN ('男','女')", (competition_id,))):
+        g.setdefault(_reg_norm(r0["partner"]), r0["partner_gender"])
+    return g
+
+
 def _display_names(conn, competition_id: int, project_code=None):
     """背番号→显示名：双人项目「张三 / 李四」（partner 为 R71 组合搭档列，纯展示），
     单人项目即本人。计分/检录/晋级仍按背番号一人一号。
@@ -2595,10 +2622,17 @@ def _display_names(conn, competition_id: int, project_code=None):
         if m0 and m0.group(0) != project_code:
             q = "SELECT number, name, partner FROM competitors WHERE competition_id=? AND project_code LIKE ?"
             args = [competition_id, m0.group(0) + "%"]
+    # R174r 男前女后所需性别映射：本人 gender + 搭档 partner_gender（报名表口径，与名单 PDF 一致）
+    g_by_name = _gender_by_name(conn, competition_id)
     for r in db.rows(conn.execute(q, args)):
         n = (r["name"] or "").strip()
         pt = (r["partner"] or "").strip()
-        disp = (n + (" / " + pt if pt else "")) if n else pt
+        # R174r 双人组合男生在前：按报名性别交换显示顺序（背号归属与数据不变，纯展示口径）。
+        # 此前只有参赛名单 PDF 交换了顺序，出场单/赛程表/评分页等仍按报名先后显示。
+        if n and pt and g_by_name.get(_reg_norm(n), "") == "女" and g_by_name.get(_reg_norm(pt), "") == "男":
+            disp = pt + " / " + n
+        else:
+            disp = (n + (" / " + pt if pt else "")) if n else pt
         if r["number"] in out:
             continue   # 同号同项目多行（历史数据）取首行
         out[r["number"]] = disp
@@ -7539,16 +7573,8 @@ async def api_roster_export_pdf(competition_id: int, request: Request = None):
         "ORDER BY project_code, CAST(number AS INTEGER), number", (competition_id,)))
     names = _project_display_names(conn, competition_id)
     # R174m 双人组合男生在前：按报名性别交换显示顺序（背号归属不变）
-    g_by_name = {}
-    for r0 in db.rows(conn.execute(
-            "SELECT name, gender FROM registrations WHERE competition_id=? AND gender IN ('男','女')",
-            (competition_id,))):
-        g_by_name[_reg_norm(r0["name"])] = r0["gender"]
+    g_by_name = _gender_by_name(conn, competition_id)
     pg_by_name = {}
-    for r0 in db.rows(conn.execute(
-            "SELECT partner, partner_gender FROM registrations WHERE competition_id=? "
-            "AND partner!='' AND partner_gender IN ('男','女')", (competition_id,))):
-        pg_by_name.setdefault(_reg_norm(r0["partner"]), r0["partner_gender"])
 
     def pair_display(r0):
         nm, pt = r0["name"] or "", r0["partner"] or ""
