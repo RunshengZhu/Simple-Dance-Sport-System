@@ -2172,7 +2172,9 @@ def _cert_design_dir(competition_id):
 
 @app.post("/api/events/{competition_id}/certs/{ceid}/generate-v2")
 async def api_certs_generate_v2(competition_id: int, ceid: int, request: Request = None):
-    """证书 v2 生成：背景（PDF/图片）+ 文本框按坐标填充。输出单一 PDF（每位选手一页，按名次排序）。"""
+    """证书 v2 生成：背景（PDF/图片）+ 文本框按坐标填充。输出单一 PDF（每位选手一页，按名次排序）。
+    mode=overlay：仅文本套打版——固定 A4 画布、不合并背景，供打印到已印制证书空白上
+    （模板背景为 A4 时坐标百分比 1:1 对位；此前只有含背景的整版输出，套打需手动抠文本）。"""
     s = require_staff(request, competition_id)
     comp = _comp_or_404(competition_id)
     ev = _event_or_404(ceid)
@@ -2181,6 +2183,7 @@ async def api_certs_generate_v2(competition_id: int, ceid: int, request: Request
     fields = json.loads(design["fields"] or "[]")
     if not fields:
         raise HTTPException(status_code=400, detail="该设计没有文本框——请先在编辑器中添加")
+    overlay = (body.get("mode") or "full") == "overlay"
     conn = db.get_db()
     over = _cert_overrides(conn, ceid)
     pages = _cert_pages_meta(conn, ev, comp, over, ceid)
@@ -2195,17 +2198,19 @@ async def api_certs_generate_v2(competition_id: int, ceid: int, request: Request
     bg_path = None
     pw, ph = 595.0, 842.0   # R150：无背景设计走 A4 缺省页尺寸（此前 bg_type=none 时 NameError 500，CI 动线 G 抓到）
     bg_type = design["bg_type"]
-    if bg_type != "none" and design["bg_fname"]:
+    if not overlay and bg_type != "none" and design["bg_fname"]:
         bg_path = os.path.join(_cert_design_dir(competition_id), design["bg_fname"])
-    if bg_type == "pdf" and bg_path:
+    if not overlay and bg_type == "pdf" and bg_path:
         bg_reader = _PdfReader(bg_path)
         box = bg_reader.pages[0].mediabox
         pw, ph = float(box.width), float(box.height)
-    elif bg_type == "image" and bg_path:
+    elif not overlay and bg_type == "image" and bg_path:
         from PIL import Image as _PILImage
         im = _PILImage.open(bg_path)
         pw, ph = 595.0, 595.0 * im.size[1] / max(1, im.size[0])
         bg_img = bg_path
+    if overlay:
+        pw, ph = 595.0, 842.0   # 套打版固定 A4：模板背景同为 A4 时，百分比坐标 1:1 对位
     for (num, rank, names, unit, day) in pages:
         buf = io.BytesIO()
         cv = rl_canvas.Canvas(buf, pagesize=(pw, ph))
@@ -2231,7 +2236,8 @@ async def api_certs_generate_v2(competition_id: int, ceid: int, request: Request
     conn.execute("UPDATE events SET cert_printed_at=datetime('now','localtime') WHERE id=?", (ceid,))
     conn.commit()
     _audit(_actor_name(s), "cert_print_v2", "event:{0}".format(ceid),
-           "{0} 生成 {1} 份证书（设计 {2}）".format(ev["code"], len(pages), design["name"]), _client_ip(request))
+           "{0} 生成 {1} 份证书（设计 {2}{3}）".format(ev["code"], len(pages), design["name"],
+                                                 "，套打版" if overlay else ""), _client_ip(request))
     sse.bus.publish(competition_id, "cert_printed", {"event_id": ceid, "copies": len(pages)})
     stamp = time.strftime("%Y%m%d%H%M")
     return Response(out_bytes, media_type="application/pdf",

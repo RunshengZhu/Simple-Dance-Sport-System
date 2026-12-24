@@ -25,8 +25,9 @@
 
 <div class="card" id="gen-card">
   <b>③ 生成与打印</b>
-  <p class="muted" style="margin:6px 0">按名次顺序生成单一 PDF（每位选手一页，文本打印在背景预留空位上），打开后直接打印即可。</p>
-  <button class="btn big" id="gen-btn">🖨 生成全部证书（PDF）</button>
+  <p class="muted" style="margin:6px 0">按名次顺序生成单一 PDF（每位选手一页）。整版=文本印在背景上；套打版=仅文本的 A4 透明底 PDF，打印到已印制的证书空白上（背景为 A4 时坐标 1:1 对位）。</p>
+  <button class="btn big" id="gen-btn">🖨 生成全部证书（含背景）</button>
+  <button class="btn big secondary" id="gen-overlay-btn">🖨 套打版（仅文本 A4）</button>
   <span id="gen-msg" class="muted"></span>
 </div>
 {% endblock %}
@@ -91,15 +92,16 @@ document.getElementById('ranks').addEventListener('change', function (e) {
   }
 });
 
-/* ③ 生成 v2 */
-document.getElementById('gen-btn').onclick = async function () {
-  var btn = this, msg = document.getElementById('gen-msg');
+/* ③ 生成 v2（mode: full=含背景整版 / overlay=仅文本 A4 套打版） */
+async function genCerts(mode) {
+  var btn = document.getElementById(mode === 'overlay' ? 'gen-overlay-btn' : 'gen-btn');
+  var msg = document.getElementById('gen-msg');
   if (!pickedDesign) { toast('暂无证书设计——先到筹备「⑥ 荣誉证书设计」创建', 'err'); return; }
   btn.disabled = true; msg.textContent = '生成中…';
   try {
     var resp = await fetch('/api/events/' + CID + '/certs/' + CEID + '/generate-v2', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({design_id: pickedDesign})
+      body: JSON.stringify({design_id: pickedDesign, mode: mode})
     });
     if (!resp.ok) {
       var d0 = await resp.json().catch(function () { return {}; });
@@ -108,14 +110,18 @@ document.getElementById('gen-btn').onclick = async function () {
     var blob = await resp.blob();
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'certs-' + CEID + '.pdf';
+    a.download = mode === 'overlay' ? 'certs-' + CEID + '-overlay.pdf' : 'certs-' + CEID + '.pdf';
     document.body.appendChild(a); a.click(); a.remove();
-    msg.textContent = '已生成并标记为已打印——请打开文档打印，并提醒工作人员按名次整理证书。';
+    msg.textContent = mode === 'overlay'
+      ? '套打版已生成——打印时选择「实际大小/100%缩放」，对齐已印制证书空白。'
+      : '已生成并标记为已打印——请打开文档打印，并提醒工作人员按名次整理证书。';
     toast('证书 PDF 已生成', 'ok');
     load();
   } catch (e) { msg.textContent = ''; toast(e.message, 'err'); }
   btn.disabled = false;
-};
+}
+document.getElementById('gen-btn').onclick = function () { genCerts('full'); };
+document.getElementById('gen-overlay-btn').onclick = function () { genCerts('overlay'); };
 
 load().catch(function (e) { document.getElementById('ranks').innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; });
 {% endblock %}

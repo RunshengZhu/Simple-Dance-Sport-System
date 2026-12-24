@@ -131,3 +131,35 @@ def test_pdf_background_upload_preview_and_generate(env):
     # 生成即标记已打印
     d = req("GET", "/api/events/%d/runboard" % cid, role="admin").json()
     assert [e for e in d["events"] if e["id"] == env["ceid"]][0]["cert_printed"] is True
+
+
+def test_overlay_mode_text_only_a4(env):
+    """R174s 套打版（mode=overlay）：仅文本、固定 A4、不合并背景——打印到已印证书空白上。
+    坐标按百分比映射 A4，与含背景整版 1:1 对位（模板同为 A4）。"""
+    cid = env["cid"]
+    bg_b64 = base64.b64encode(_bg_pdf_bytes()).decode()
+    fields = [
+        {"type": "name", "x": 32.5, "y": 33.5, "size": 15, "align": "left", "bold": False},
+        {"type": "date", "x": 50.0, "y": 54.5, "size": 13, "align": "center", "w": 30.0},
+    ]
+    r = req("POST", "/api/events/%d/certs/designs" % cid,
+            json={"name": "套打测试", "bg_type": "pdf", "bg_b64": bg_b64, "fields": fields}, role="admin")
+    assert r.status_code == 200
+    did = r.json()["id"]
+    r = req("POST", "/api/events/%d/certs/%d/generate-v2" % (cid, env["ceid"]),
+            json={"design_id": did, "mode": "overlay"}, role="admin")
+    assert r.status_code == 200 and r.content[:4] == b"%PDF"
+    rd = PdfReader(io.BytesIO(r.content))
+    assert len(rd.pages) == 4
+    for p in rd.pages:
+        assert abs(float(p.mediabox.width) - 595) < 1 and abs(float(p.mediabox.height) - 842) < 1
+        # 仅文本：无背景页合并（背景带边框线/文字，其资源会带 XObject/大量内容流）——
+        # 套打页资源中不应有背景页的继承资源
+        res = p.get("/Resources", {})
+        assert not res.get("/XObject")   # 无背景图/表单
+    t0 = rd.pages[0].extract_text()
+    assert "选手101" in t0 and "2026-06-01" in t0   # name + date 字段均落位
+    assert "选手102" not in t0   # 无串页
+    # 对位抽查：name 字段 x=32.5% → 595×0.325=193.375pt（左对齐 drawString 的文本矩阵起点）
+    raw = rd.pages[0]["/Contents"].get_data().decode("latin-1")
+    assert "193.375" in raw
