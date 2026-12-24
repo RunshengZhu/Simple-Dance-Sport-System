@@ -145,6 +145,7 @@
   <h2>数据与材料</h2>
   <div class="mat-list">
     <div class="mat-item"><span class="mat-label">赛程总表（出场抽签）</span>
+      <a class="btn small" href="/api/public/events/{{ comp.id }}/exports/runsheet?format=pdf" download>赛程总表 PDF（含选手）</a>
       <a class="btn small secondary" href="/api/public/events/{{ comp.id }}/exports/runsheet?format=html" target="_blank">打印</a>
       <a class="btn small secondary" href="/api/public/events/{{ comp.id }}/exports/runsheet?format=csv">CSV</a>
     </div>

@@ -265,6 +265,15 @@ def test_roster_pdf_export(env):
     assert len(r.content) > 1000, len(r.content)
 
 
+def test_runsheet_pdf_export(env):
+    """R174m 赛程总表 PDF（含选手）：按出场顺序逐场列选手，休息标记场为分隔行。"""
+    cid = env["cid"]
+    r = req("GET", "/api/public/events/%d/exports/runsheet?format=pdf" % cid)
+    assert r.status_code == 200, r.status_code
+    assert r.content[:4] == b"%PDF", r.content[:8]
+    assert len(r.content) > 1000, len(r.content)
+
+
 def test_overview_reg_counts(env):
     """R173d 总览报名计数与实际报名一致（不再错用正式名单表）。"""
     cid = env["cid"]

@@ -7221,6 +7221,60 @@ async def api_runsheet_export(competition_id: int, request: Request = None, form
         dancers = "; ".join(sorted({(ev["dances"] or "") for _ in [0]})) if False else None
         blocks.append({"ev": ev, "nums": nums, "names": names, "units": unit_by_number})
 
+    if format == "pdf":
+        # R174m 赛程总表 PDF（含选手）：按保存的出场顺序逐场列出选手名单；
+        # 板块休息标记场（project_code 空）渲染为分隔行；待回填决赛不列
+        from reportlab.lib.pagesizes import A4
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.lib.enums import TA_CENTER, TA_LEFT
+        from reportlab.lib import colors
+        ok_font = _PdfFont.register()
+        fname = "chinese" if ok_font else "Helvetica"
+        buf = io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36)
+        title_style = ParagraphStyle("T", fontName=fname, fontSize=16, alignment=TA_CENTER, spaceAfter=4)
+        sub_style = ParagraphStyle("S", fontName=fname, fontSize=9, alignment=TA_CENTER, color="#555555", spaceAfter=10)
+        head_style = ParagraphStyle("H", fontName=fname, fontSize=11, alignment=TA_LEFT, spaceBefore=10, spaceAfter=3)
+        div_style = ParagraphStyle("D", fontName=fname, fontSize=10, alignment=TA_CENTER, color="#8a1f1f", spaceBefore=8, spaceAfter=8)
+        story = [
+            Paragraph(comp["name"] + " 赛程总表（含选手）", title_style),
+            Paragraph("出场顺序按赛程编排 · 打印日期：" + time.strftime("%Y-%m-%d %H:%M") +
+                      " · 待晋级回填的决赛场次不在列", sub_style),
+            Spacer(1, 6),
+        ]
+        t_style = TableStyle([
+            ("FONTNAME", (0, 0), (-1, -1), fname),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#efece6")),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#c9c2b6")),
+            ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ])
+        for ev in evs:
+            roster = db.rows(conn.execute(
+                "SELECT competitor_number FROM event_competitors WHERE event_id=? ORDER BY id", (ev["id"],)))
+            if not roster:
+                if not (ev["project_code"] or "").strip():
+                    story.append(Paragraph("—— " + (ev["name"] or "板块休息") + " ——", div_style))
+                continue
+            names0 = _display_names(conn, competition_id, ev["project_code"])
+            units0 = {c["number"]: (c["unit"] or "") for c in db.rows(conn.execute(
+                "SELECT number, unit FROM competitors WHERE competition_id=?", (competition_id,)))}
+            round_txt = "预赛" if ev["round"] and "预" in (ev["name"] or "") else ("决赛" if ev["round"] else "")
+            story.append(Paragraph("%s（%s · %s）" % (ev["name"], ev["code"], ev["scoring_type"] or ""), head_style))
+            data = [["出场", "背号", "选手 / 组合", "单位"]]
+            for oi, r0 in enumerate(roster, 1):
+                num = r0["competitor_number"]
+                data.append([oi, num, names0.get(num, ""), units0.get(num, "")])
+            t = Table(data, colWidths=[40, 50, 210, 150], style=t_style, repeatRows=1)
+            story.append(t)
+            story.append(Spacer(1, 10))
+        doc.build(story)
+        buf.seek(0)
+        return Response(content=buf.getvalue(), media_type="application/pdf",
+                        headers={"Content-Disposition": "attachment; filename=runsheet-%d.pdf" % competition_id})
+
     if format == "csv":
         buf = io.StringIO()
         w = csv.writer(buf)
