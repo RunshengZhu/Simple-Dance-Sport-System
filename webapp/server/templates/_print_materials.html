@@ -1,0 +1,15 @@
+{# R174o 打印材料统一卡片：所有筹备子页底部可见，一站式导出全部打印材料 #}
+<div class="card" id="print-materials">
+  <b>打印材料</b>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">
+    <a class="btn small" href="/api/events/{{ comp.id }}/exports/sched-pdf" download>赛程总表 PDF</a>
+    <a class="btn small" href="/api/public/events/{{ comp.id }}/exports/runsheet?format=pdf" download>出场单 PDF（含选手）</a>
+    <a class="btn small" href="/api/events/{{ comp.id }}/exports/roster?format=pdf" download>参赛名单 PDF（按项目）</a>
+  </div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 4px">
+    <a class="btn small secondary" href="/api/events/{{ comp.id }}/exports/competitors?format=csv" download>报名总表 CSV</a>
+    <a class="btn small secondary" href="/api/events/{{ comp.id }}/exports/runsheet?format=csv" download>出场单 CSV</a>
+    <a class="btn small secondary" href="/api/events/{{ comp.id }}/exports/judges" download>裁判名单 CSV</a>
+    <a class="btn small secondary" href="/api/public/events/{{ comp.id }}/exports/schedule?format=html" target="_blank">赛程表 HTML</a>
+  </div>
+</div>

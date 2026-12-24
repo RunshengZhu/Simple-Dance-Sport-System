@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_comp_bar.html" import bar with context %}
-{% block cid %}{{ comp.id }}{% endblock %}
+{% block cid %}{{ comp.id }}{% include "_print_materials.html" %}
+{% endblock %}
 {% block title %}工作人员与直达链接 · {{ comp.name }}{% endblock %}
 {% block nav %}{% endblock %}
 {% block bodyattrs %}data-ai="1"{% endblock %}

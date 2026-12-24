@@ -7646,6 +7646,59 @@ async def api_judges_export(competition_id: int, request: Request = None):
                              headers={"Content-Disposition": 'attachment; filename="judges-{0}.csv"'.format(competition_id)})
 
 
+@app.get("/api/events/{competition_id}/exports/sched-pdf")
+async def api_sched_pdf_export(competition_id: int, request: Request = None):
+    from datetime import datetime as _dt
+    require_admin(request)
+    comp = _comp_or_404(competition_id)
+    conn = db.get_db()
+    pn = {r["code"]: r["name"] for r in db.rows(conn.execute(
+        "SELECT code, name FROM projects WHERE competition_id=?", (competition_id,)))}
+    evs = db.rows(conn.execute(
+        "SELECT code, name, project_code, round, scoring_type, break_minutes FROM events "
+        "WHERE competition_id=? ORDER BY COALESCE(run_seq, 9999)", (competition_id,)))
+    from reportlab.lib.pagesizes import A4
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.lib import colors
+    ok_font = _PdfFont.register()
+    fname = "chinese" if ok_font else "Helvetica"
+    # 时间估算：16:00 开始，Mark 制 12 分钟/场、其余 8 分钟/场，板块休息按 break_minutes
+    ev_times = []
+    cur_min = 16 * 60
+    for ev in evs:
+        if (ev["break_minutes"] or 0) > 0:
+            cur_min += ev["break_minutes"]
+        ev_times.append("%02d:%02d" % (cur_min // 60, cur_min % 60))
+        cur_min += 12 if "Mark制" in (ev["scoring_type"] or "") else 8
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=42, rightMargin=42, topMargin=40, bottomMargin=36)
+    ts = ParagraphStyle("T", fontName=fname, fontSize=15, alignment=TA_CENTER, spaceAfter=4)
+    ss = ParagraphStyle("S", fontName=fname, fontSize=9, alignment=TA_CENTER, color="#555555", spaceAfter=10)
+    story = [Paragraph(comp["name"] + " 赛程总表", ts),
+             Paragraph("2026-12-27 16:00 \u00b7 \u5171 " + str(len(evs)) + " \u573a \u00b7 \u9884\u8ba1\u7ed3\u675f " +
+                       "%02d:%02d" % (cur_min // 60, cur_min % 60), ss),
+             Spacer(1, 6)]
+    ts_tbl = TableStyle([
+        ("FONTNAME", (0, 0), (-1, -1), fname), ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#efece6")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#c9c2b6")),
+        ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ])
+    data = [["\u5e8f", "\u5f00\u59cb\u65f6\u95f4", "\u9879\u76ee", "\u573a\u6b21", "\u8f6e\u6b21", "\u5236\u5f0f", "\u4f11\u606f"]]
+    for i, ev in enumerate(evs, 1):
+        br = ("%d \u5206\u949f" % ev["break_minutes"]) if (ev["break_minutes"] or 0) > 0 else "--"
+        data.append([i, ev_times[i-1], pn.get(ev["project_code"], ev["project_code"]), ev["code"] or "",
+                      ev["round"] or "", ev["scoring_type"] or "", br])
+    t = Table(data, colWidths=[26, 54, 148, 42, 28, 48, 80], style=ts_tbl, repeatRows=1)
+    story.append(t)
+    doc.build(story)
+    buf.seek(0)
+    return Response(content=buf.getvalue(), media_type="application/pdf",
+                    headers={"Content-Disposition": "attachment; filename=sched-%d.pdf" % competition_id})
+
+
 @app.get("/api/public/events/{competition_id}/exports/schedule")
 async def api_public_schedule_export(competition_id: int, request: Request = None, format: str = "html", unit: str = ""):
     """R70 材料生产：赛程表导出（秩序册）。全场或按单位过滤；HTML 打印友好，Markdown 供再编辑。
