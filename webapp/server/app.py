@@ -7232,6 +7232,7 @@ async def api_runsheet_export(competition_id: int, request: Request = None, form
         from reportlab.lib import colors
         ok_font = _PdfFont.register()
         fname = "chinese" if ok_font else "Helvetica"
+        tl_starts, _tl_end = _sched_rows_startmap(competition_id)   # R174p 每场开赛时间估算
         buf = io.BytesIO()
         doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36)
         title_style = ParagraphStyle("T", fontName=fname, fontSize=16, alignment=TA_CENTER, spaceAfter=4)
@@ -7262,7 +7263,8 @@ async def api_runsheet_export(competition_id: int, request: Request = None, form
             names0 = _display_names(conn, competition_id, ev["project_code"])
             units0 = {c["number"]: (c["unit"] or "") for c in db.rows(conn.execute(
                 "SELECT number, unit FROM competitors WHERE competition_id=?", (competition_id,)))}
-            story.append(Paragraph("%s（%s · %s）" % (ev["name"], ev["code"], ev["scoring_type"] or ""), head_style))
+            start_at = (" · %s 开赛" % _sched_hm(tl_starts[ev["id"]])) if ev["id"] in tl_starts else ""
+            story.append(Paragraph("%s（%s · %s%s）" % (ev["name"], ev["code"], ev["scoring_type"] or "", start_at), head_style))
             data = [["出场", "背号", "选手 / 组合", "单位"]]
             for oi, r0 in enumerate(roster, 1):
                 num = r0["competitor_number"]
@@ -7646,54 +7648,156 @@ async def api_judges_export(competition_id: int, request: Request = None):
                              headers={"Content-Disposition": 'attachment; filename="judges-{0}.csv"'.format(competition_id)})
 
 
-@app.get("/api/events/{competition_id}/exports/sched-pdf")
-async def api_sched_pdf_export(competition_id: int, request: Request = None):
-    from datetime import datetime as _dt
-    require_admin(request)
-    comp = _comp_or_404(competition_id)
+# R174p 赛程时间估算（参考精雀赛事总表口径）：
+# 第1轮每舞 4 分钟（人数多、需检录分组），半决赛/决赛每舞 2 分钟；多舞项目按舞种数累计。
+# break_minutes 挂板块首场 = 该场之前插入休息行（时长即休息分钟数）。时间纯展示估算，不落库。
+_DANCE_ABBR = {"华尔兹": "W", "维也纳华尔兹": "VW", "探戈": "T", "狐步": "F", "快步": "Q",
+               "恰恰": "C", "伦巴": "R", "交谊舞伦巴": "R", "桑巴": "S", "牛仔": "J", "斗牛": "P"}
+
+
+def _sched_round_int(v):
+    """轮次容错转 int（赛程导入允许任意字符串轮次，非数字按 1 处理）。"""
+    try:
+        return int(v or 1)
+    except (TypeError, ValueError):
+        return 1
+
+
+def _sched_round_label(round_no, max_round):
+    if max_round <= 1:
+        return "决赛"
+    if round_no == 1:
+        return "预赛"
+    return "半决赛" if round_no < max_round else "决赛"
+
+
+def _sched_est_minutes(round_no, ndances):
+    return (4 if (round_no or 1) <= 1 else 2) * max(1, ndances)
+
+
+def _sched_rows(competition_id, start_min=16 * 60):
+    """赛程总表行：[{"kind": "race"/"break"/"end", seq 场次号, start 分钟, ...}]。
+    场次号把休息行/结束行一起编号（参考精雀样式，第16场=休息）。"""
     conn = db.get_db()
     pn = {r["code"]: r["name"] for r in db.rows(conn.execute(
         "SELECT code, name FROM projects WHERE competition_id=?", (competition_id,)))}
     evs = db.rows(conn.execute(
-        "SELECT code, name, project_code, round, scoring_type, break_minutes FROM events "
-        "WHERE competition_id=? ORDER BY COALESCE(run_seq, 9999)", (competition_id,)))
+        "SELECT * FROM events WHERE competition_id=? ORDER BY COALESCE(run_seq, 9999)", (competition_id,)))
+    max_round = {}
+    for ev in evs:
+        pc = ev["project_code"] or ""
+        max_round[pc] = max(max_round.get(pc, 0), _sched_round_int(ev["round"]))
+    seq_of = {}   # (project_code, round) -> 场次号，用于「下一场」列
+    rows, cur, seq = [], start_min, 0
+    for ev in evs:
+        if (ev["break_minutes"] or 0) > 0:
+            seq += 1
+            rows.append({"kind": "break", "seq": seq, "start": cur, "minutes": ev["break_minutes"]})
+            cur += ev["break_minutes"]
+        dances = [r["name"] for r in db.rows(conn.execute(
+            "SELECT name FROM event_dances WHERE event_id=? ORDER BY ord", (ev["id"],)))]
+        seq += 1
+        r_no = _sched_round_int(ev["round"])
+        music = "/".join(_DANCE_ABBR.get(d, str(d).replace("交谊舞", "")) for d in dances)
+        rows.append({"kind": "race", "seq": seq, "start": cur, "ev": ev,
+                     "proj": pn.get(ev["project_code"], ev["project_code"]),
+                     "round_label": _sched_round_label(r_no, max_round.get(ev["project_code"] or "", 1)),
+                     "music": music, "next": ""})
+        seq_of[(ev["project_code"] or "", r_no)] = seq
+        cur += _sched_est_minutes(r_no, len(dances))
+    for row in rows:
+        if row["kind"] == "race":
+            nxt = seq_of.get((row["ev"]["project_code"] or "", _sched_round_int(row["ev"]["round"]) + 1))
+            if nxt:
+                row["next"] = "第%d场" % nxt
+    seq += 1
+    rows.append({"kind": "end", "seq": seq, "start": cur})
+    return rows, cur
+
+
+def _sched_hm(minutes):
+    return "%02d:%02d" % (minutes // 60, minutes % 60)
+
+
+def _sched_rows_startmap(competition_id, start_min=16 * 60):
+    """{event_id: 开始分钟}——出场单等只按场次取开赛时间的场景复用。"""
+    rows, end = _sched_rows(competition_id, start_min)
+    return {r["ev"]["id"]: r["start"] for r in rows if r["kind"] == "race"}, end
+
+
+@app.get("/api/events/{competition_id}/exports/sched-pdf")
+async def api_sched_pdf_export(competition_id: int, request: Request = None):
+    require_admin(request)
+    comp = _comp_or_404(competition_id)
+    rows, end_min = _sched_rows(competition_id)
     from reportlab.lib.pagesizes import A4
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.enums import TA_CENTER
     from reportlab.lib import colors
+    from reportlab.pdfgen import canvas as _rcanvas
     ok_font = _PdfFont.register()
     fname = "chinese" if ok_font else "Helvetica"
-    # 时间估算：16:00 开始，Mark 制 12 分钟/场、其余 8 分钟/场，板块休息按 break_minutes
-    ev_times = []
-    cur_min = 16 * 60
-    for ev in evs:
-        if (ev["break_minutes"] or 0) > 0:
-            cur_min += ev["break_minutes"]
-        ev_times.append("%02d:%02d" % (cur_min // 60, cur_min % 60))
-        cur_min += 12 if "Mark制" in (ev["scoring_type"] or "") else 8
+    title_text = comp["name"] + " · 12月27日"
+    print_day = time.strftime("%Y-%m-%d")
+
+    class _NumberedCanvas(_rcanvas.Canvas):
+        """页眉（赛事名 | 赛程总表·日期）+ 页脚（打印时间 | 第X页/共Y页），两遍绘制拿到总页数。"""
+        _chrome = []
+
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self._saved = []
+
+        def showPage(self):
+            self._saved.append(dict(self.__dict__))
+            self._startPage()
+
+        def save(self):
+            total = len(self._saved)
+            for st in self._saved:
+                self.__dict__.update(st)
+                self._draw_chrome(total)
+                super().showPage()
+            super().save()
+
+        def _draw_chrome(self, total):
+            self.setFont(fname, 8)
+            self.setFillColor(colors.HexColor("#888888"))
+            w, h = A4
+            self.drawString(42, h - 26, comp["name"])
+            self.drawRightString(w - 42, h - 26, "赛程总表 · 2026-12-27")
+            self.drawString(42, 20, "打印日期：" + print_day)
+            self.drawRightString(w - 42, 20, "第 %d 页 / 共 %d 页" % (self._pageNumber, total))
+
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=42, rightMargin=42, topMargin=40, bottomMargin=36)
-    ts = ParagraphStyle("T", fontName=fname, fontSize=15, alignment=TA_CENTER, spaceAfter=4)
-    ss = ParagraphStyle("S", fontName=fname, fontSize=9, alignment=TA_CENTER, color="#555555", spaceAfter=10)
-    story = [Paragraph(comp["name"] + " 赛程总表", ts),
-             Paragraph("2026-12-27 16:00 \u00b7 \u5171 " + str(len(evs)) + " \u573a \u00b7 \u9884\u8ba1\u7ed3\u675f " +
-                       "%02d:%02d" % (cur_min // 60, cur_min % 60), ss),
-             Spacer(1, 6)]
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=42, rightMargin=42, topMargin=44, bottomMargin=36)
+    ts = ParagraphStyle("T", fontName=fname, fontSize=15, alignment=TA_CENTER, spaceAfter=10)
+    story = [Paragraph(title_text, ts)]
     ts_tbl = TableStyle([
         ("FONTNAME", (0, 0), (-1, -1), fname), ("FONTSIZE", (0, 0), (-1, -1), 9),
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#efece6")),
-        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#c9c2b6")),
+        ("GRID", (0, 0), (-1, -1), 0.6, colors.black),
         ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
     ])
-    data = [["\u5e8f", "\u5f00\u59cb\u65f6\u95f4", "\u9879\u76ee", "\u573a\u6b21", "\u8f6e\u6b21", "\u5236\u5f0f", "\u4f11\u606f"]]
-    for i, ev in enumerate(evs, 1):
-        br = ("%d \u5206\u949f" % ev["break_minutes"]) if (ev["break_minutes"] or 0) > 0 else "--"
-        data.append([i, ev_times[i-1], pn.get(ev["project_code"], ev["project_code"]), ev["code"] or "",
-                      ev["round"] or "", ev["scoring_type"] or "", br])
-    t = Table(data, colWidths=[26, 54, 148, 42, 28, 48, 80], style=ts_tbl, repeatRows=1)
+    data = [["场次", "时间", "代码", "组别名称", "轮次", "类型", "音乐", "下一场"]]
+    for row in rows:
+        r_i = len(data)
+        hm = _sched_hm(row["start"])
+        if row["kind"] == "break":
+            data.append(["第%d场" % row["seq"], hm, "", "※ 休息（%d 分钟）" % row["minutes"], "", "", "", ""])
+        elif row["kind"] == "end":
+            data.append(["第%d场" % row["seq"], hm, "", "※ 比赛结束", "", "", "", ""])
+        else:
+            ev = row["ev"]
+            data.append(["第%d场" % row["seq"], hm, ev["code"] or "", row["proj"], row["round_label"],
+                         ev["scoring_type"] or "", row["music"], row["next"]])
+            continue
+        ts_tbl.add("BACKGROUND", (0, r_i), (-1, r_i), colors.HexColor("#d9d9d9"))
+    t = Table(data, colWidths=[56, 44, 42, 175, 40, 44, 66, 44], style=ts_tbl, repeatRows=1)
     story.append(t)
-    doc.build(story)
+    doc.build(story, canvasmaker=_NumberedCanvas)
     buf.seek(0)
     return Response(content=buf.getvalue(), media_type="application/pdf",
                     headers={"Content-Disposition": "attachment; filename=sched-%d.pdf" % competition_id})
