@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}公示打印台{% endblock %}
 {% block bodyclass %}{% endblock %}
-{% block nav %}<span>{{ who }}</span><a href="#" onclick="api('POST','/api/logout').then(()=>location='{% if comp %}/competitions/{{ comp.id }}/login?role=printer{% else %}/competitions{% endif %}')">退出</a>{% endblock %}
+{% block nav %}<span>{{ who }}</span><a href="/competitions">公开赛事</a><a href="#" onclick="api('POST','/api/logout').then(()=>location='{% if comp %}/competitions/{{ comp.id }}/login?role=printer{% else %}/competitions{% endif %}')">退出</a>{% endblock %}
 {% block content %}
 <h1>公示打印台{% if comp %} · {{ comp.name }}{% endif %}</h1>
 <p class="muted">各场次成绩发布后，可在此打印：公示结果表（含非决赛晋级结果 / 决赛名次）与荣誉证书。总表节奏控制请找主持人/管理员。</p>

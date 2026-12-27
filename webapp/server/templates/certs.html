@@ -6,6 +6,7 @@
 {% block bodyattrs %}data-ai="1"{% endblock %}
 {% block content %}
 {{ bar(comp, 'certs') }}
+<p style="margin:8px 0 0"><a class="btn small secondary" href="/print">← 返回公示打印台</a></p>
 <h1>荣誉证书 <span class="muted">{{ ev.name }}</span>
   {% if ev.cert_printed_at %}<span class="tag ok">已打印（{{ ev.cert_printed_at }}）</span>
   {% else %}<span class="tag warn">未打印</span>{% endif %}</h1>
