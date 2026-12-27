@@ -359,22 +359,22 @@ function doneCardHTML(it) {
   function nm(num) { return esc(names[String(num)] || ''); }
   var table;
   if (markMode) {
-    table = '<table><tr><th>背号</th><th>选手 / 队伍</th><th class="num">Mark数</th><th>晋级</th></tr>' +
+    table = '<table><tr><th>背号</th><th>选手 / 队伍</th><th>晋级</th></tr>' +
       rows.map(function (r) {
-        return '<tr><td>' + esc(r.competitor_number) + '</td><td>' + nm(r.competitor_number) + '</td><td class="num">' +
-          esc(r.total_score) + '</td><td>' + (r.advancement_status ? '<b class="ok-text">✓ 晋级</b>' : '<span class="muted">未晋级</span>') + '</td></tr>';
+        return '<tr><td>' + esc(r.competitor_number) + '</td><td>' + nm(r.competitor_number) + '</td><td>' +
+          (r.advancement_status ? '<b class="ok-text">✓ 晋级</b>' : '<span class="muted">未晋级</span>') + '</td></tr>';
       }).join('') + '</table>' +
       (it.adv ? '<p class="muted" style="font-size:.85rem;margin:6px 0 0">Mark制预赛：以全部裁判 Mark 票数取前 ' + esc(it.adv) + ' 名（对）晋级，同票并列一并晋级；票数不代表名次。</p>' : '');
   } else {
-    table = '<table><tr><th>名次</th><th>背号</th><th>选手 / 队伍</th><th class="num">总分</th><th>' + (it.is_final ? '录取' : '晋级') + '</th></tr>' +
+    table = '<table><tr><th>名次</th><th>背号</th><th>选手 / 队伍</th><th>' + (it.is_final ? '录取' : '晋级') + '</th></tr>' +
       rows.map(function (r) {
         var advCell;
-        if (it.is_final) advCell = (it.adv && r.rank <= it.adv) ? '<b class="ok-text">✓ 录取</b>' : '<span class="muted">不计名次</span>';
+        if (it.is_final) advCell = (it.adv && r.rank <= it.adv) ? '<b class="ok-text">✓ 录取</b>' : '<span class="muted">未录取</span>';
         else advCell = r.advancement_status ? '<b class="ok-text">✓ 晋级</b>' : '<span class="muted">未晋级</span>';
         return '<tr><td>' + esc(r.rank) + '</td><td>' + esc(r.competitor_number) + '</td><td>' + nm(r.competitor_number) +
-          '</td><td class="num">' + esc(r.total_score) + '</td><td>' + advCell + '</td></tr>';
+          '</td><td>' + advCell + '</td></tr>';
       }).join('') + '</table>' +
-      (it.is_final && it.adv ? '<p class="muted" style="font-size:.85rem;margin:6px 0 0">本场 ' + rows.length + ' 人（对）上场，顺位录取 ' + esc(it.adv) + ' 名；超出名额者不计入名次。</p>' : '');
+      (it.is_final && it.adv ? '<p class="muted" style="font-size:.85rem;margin:6px 0 0">本场 ' + rows.length + ' 人（对）上场，顺位录取 ' + esc(it.adv) + ' 名；超出名额者为未录取。</p>' : '');
   }
   var ann = !!it.announced, pub = it.status === 'published';
   return '<div class="card st-event done-card' + (ROLE === 'host' && !ann ? ' ann-due' : '') + '"' +

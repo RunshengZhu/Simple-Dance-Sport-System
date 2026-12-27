@@ -1311,6 +1311,17 @@ def _judge_sheet_status(event_id, judge_code):
     return done
 
 
+def _quota_eff_final(comp, is_final):
+    """R174w 决赛录取名额：决赛场次 advancement_count=0，录取口径取赛事设置的
+    证书录取名次（award_top_n，如前 6 名）；非决赛轮或未设置时为 0。"""
+    if not is_final:
+        return 0
+    try:
+        return int(comp.get("award_top_n") or 0) if isinstance(comp, dict) else int(comp["award_top_n"] or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _quota_eff(ev, checked_n):
     """R174w 自适应晋级名额：检录不足名额时（如报名 8 人到场 6 人），名额按到场数收缩，
     全部检录选手均晋级——评分页/调试代打浮层/确认页同口径，不再显示触不可及的报名名额。"""
@@ -2141,7 +2152,8 @@ async def print_view_page(request: Request, competition_id: int, ceid: int):
                       "adv": bool(r0.get("advancement_status"))})
     return templates.TemplateResponse(request, "print_view.html", {
         "request": request, "comp": comp, "ev": ev, "items": items, "names": nb,
-        "is_final": is_final, "adv": ev["advancement_count"] or 0,
+        "is_final": is_final,
+        "adv": ev["advancement_count"] or _quota_eff_final(comp, is_final),
         "now": time.strftime("%Y-%m-%d %H:%M")})
 
 
@@ -2179,7 +2191,7 @@ async def print_view_batch_page(request: Request, competition_id: int, ids: str 
                           "unit": "、".join(units), "total": r0.get("total_score"),
                           "adv": bool(r0.get("advancement_status"))})
         sections.append({"ev": ev, "rows": items, "is_final": is_final,
-                         "adv": ev["advancement_count"] or 0})
+                         "adv": ev["advancement_count"] or _quota_eff_final(comp, is_final)})
     if not sections:
         raise HTTPException(status_code=400, detail="所选场次均未发布，暂无可打印内容")
     return templates.TemplateResponse(request, "print_view_multi.html", {
@@ -2541,7 +2553,8 @@ async def public_results(request: Request):
                 payload.append({"ev": ev, "results": res, "names": name_by_number,
                                 "is_final": (ev["project_code"], ev["round"] + 1) not in next_rounds,
                                 "is_mark": scoring_kind(ev) == "mark",
-                                "adv": ev["advancement_count"] or 0})
+                                "adv": ev["advancement_count"] or _quota_eff_final(
+                                    comp, (ev["project_code"], ev["round"] + 1) not in next_rounds)})
     standings = _team_standings(comp["id"], published_only=True) if comp else {"standings": []}
     fp = _public_fingerprint(comp["id"]) if comp else 'W/"0-0-0"'
     return _etag_page(request, comp["id"] if comp else 0, "results", fp, lambda: templates.TemplateResponse(
@@ -4500,7 +4513,8 @@ def _staff_event_item(conn, comp, ev, _pn=None, round_keys=None):
         item["names"] = name_by_number
         item["is_done"] = True
         item["is_final"] = (ev["project_code"], ev["round"] + 1) not in round_keys
-        item["adv"] = ev["advancement_count"] if "advancement_count" in ev.keys() else 0
+        # R174w 决赛录取名额取赛事设置的证书录取名次（advancement_count 决赛场恒为 0）
+        item["adv"] = (ev["advancement_count"] if "advancement_count" in ev.keys() else 0)             or _quota_eff_final(comp, item["is_final"])
         # R160 折叠态摘要：不用展开就能看到本场看点（第 1 名 / 晋级人数）
         if item["is_mark"] and not item["is_final"]:
             n_adv = sum(1 for r in over if r.get("advancement_status"))
@@ -5191,7 +5205,8 @@ def _public_payload(comp=None):
                                   "run_seq": ev["run_seq"] if "run_seq" in ev.keys() else None,
                                   "is_final": (ev["project_code"], ev["round"] + 1) not in next_rounds_pub,
                                   "is_mark": scoring_kind(ev) == "mark",
-                                  "adv": ev["advancement_count"] or 0})
+                                  "adv": ev["advancement_count"] or _quota_eff_final(
+                                    comp, (ev["project_code"], ev["round"] + 1) not in next_rounds_pub)})
     return {"competition": {k: comp[k] for k in ("id", "name", "date", "location")},
             "events": events, "published_results": published,
             "team_standings": _team_standings(comp["id"], published_only=True)}

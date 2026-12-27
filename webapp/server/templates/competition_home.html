@@ -88,9 +88,9 @@
       {% endif %}
       {% if e.results %}
       <table class="mini">
-        <tr><th>名次</th><th>背号</th><th>选手 / 队伍</th><th class="num">总分</th></tr>
+        <tr><th>名次</th><th>背号</th><th>选手 / 队伍</th></tr>
         {% for r in e.results %}
-        <tr><td><b>{{ r.rank }}</b></td><td>{{ r.number }}</td><td>{{ r.name or "—" }}</td><td class="num">{{ r.total }}</td></tr>
+        <tr><td><b>{{ r.rank }}</b></td><td>{{ r.number }}</td><td>{{ r.name or "—" }}</td></tr>
         {% endfor %}
       </table>
       {% endif %}
@@ -109,23 +109,22 @@
     {% if p.is_mark and not p.is_final %}
     {# R149：Mark制预赛不显示名次列（并列票数序号会被误读成名次） #}
     <table>
-      <tr><th>背号</th><th>选手 / 队伍</th><th class="num">Mark数</th><th>晋级</th></tr>
+      <tr><th>背号</th><th>选手 / 队伍</th><th>晋级</th></tr>
       {% for r in p.results %}
-      <tr><td>{{ r.competitor_number }}</td><td>{{ r.competitor_name or "—" }}</td><td class="num">{{ r.total_score }}</td>
+      <tr><td>{{ r.competitor_number }}</td><td>{{ r.competitor_name or "—" }}</td>
       <td>{% if r.advancement_status %}<b class="ok-text">✓ 晋级</b>{% else %}<span class="muted">未晋级</span>{% endif %}</td></tr>
       {% endfor %}
     </table>
     {% if p.adv %}<p class="muted" style="font-size:.85rem;margin:6px 0 0">Mark制预赛：以全部裁判 Mark 票数取前 {{ p.adv }} 名（对）晋级，同票并列一并晋级；票数不代表名次。</p>{% endif %}
     {% else %}
     <table>
-      <tr><th>名次</th><th>背号</th><th>选手 / 队伍</th><th class="num">总分</th><th>{{ "录取" if p.is_final else "晋级" }}</th></tr>
+      <tr><th>名次</th><th>背号</th><th>选手 / 队伍</th><th>{{ "录取" if p.is_final else "晋级" }}</th></tr>
       {% for r in p.results %}
       <tr>
         <td><b>{{ r.rank }}</b></td>
         <td>{{ r.competitor_number }}</td>
         <td>{{ r.competitor_name or "—" }}</td>
-        <td class="num">{{ r.total_score }}</td>
-        <td>{% if p.is_final %}{% if p.adv and r.rank <= p.adv %}<b class="ok-text">✓ 录取</b>{% else %}<span class="muted">不计名次</span>{% endif %}
+        <td>{% if p.is_final %}{% if p.adv and r.rank <= p.adv %}<b class="ok-text">✓ 录取</b>{% else %}<span class="muted">未录取</span>{% endif %}
         {% else %}{% if r.advancement_status %}<b class="ok-text">✓ 晋级</b>{% else %}<span class="muted">未晋级</span>{% endif %}{% endif %}</td>
       </tr>
       {% endfor %}
