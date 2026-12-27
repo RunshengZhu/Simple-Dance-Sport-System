@@ -866,7 +866,7 @@ async def direct_login(competition_id: int, role: str, username: str, token: str
         conn.commit()
         target = "/events/" + str(competition_id) + "/overview"   # R81b：直达统一落总览（未完成向导由总览提示卡引导）
         resp = RedirectResponse(target, status_code=302)
-    elif role in ("host", "marshal"):
+    elif role in ("host", "marshal", "printer"):
         u = db.rowdict(conn.execute(
             "SELECT id FROM users WHERE username=? AND role=? AND active=1", (username, role)).fetchone())
         if not u:
@@ -875,6 +875,7 @@ async def direct_login(competition_id: int, role: str, username: str, token: str
         conn.execute("INSERT INTO sessions(token, role, user_id, comp_id) VALUES(?, ?, ?, ?)",
                      (token_new, role, u["id"], competition_id))
         conn.commit()
+        # R174v printer 角色直达公示打印台（此前 direct-links 发了链接但路由不支持，点击报「未知角色」）
         resp = RedirectResponse("/print" if role == "printer" else "/staff", status_code=302)
     elif role == "compadmin":   # 赛事管理员账号（users.role=compadmin，会话角色记 admin）
         u = db.rowdict(conn.execute(
@@ -7457,7 +7458,7 @@ async def api_direct_links(competition_id: int, request: Request = None):
     out = []
     for u in db.rows(conn.execute(
             "SELECT username, display_name, role FROM users WHERE active=1 AND "
-            "((role='compadmin' AND comp_id=?) OR (role IN ('marshal','host') AND (comp_id IS NULL OR comp_id=?))) "
+            "((role='compadmin' AND comp_id=?) OR (role IN ('marshal','host','printer') AND (comp_id IS NULL OR comp_id=?))) "
             "ORDER BY role, username",
             (competition_id, competition_id))):
         url_role = "admin" if u["role"] == "compadmin" else u["role"]
