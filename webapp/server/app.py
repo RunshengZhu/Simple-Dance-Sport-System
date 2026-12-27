@@ -1310,6 +1310,13 @@ def _judge_sheet_status(event_id, judge_code):
     return done
 
 
+def _quota_eff(ev, checked_n):
+    """R174w 自适应晋级名额：检录不足名额时（如报名 8 人到场 6 人），名额按到场数收缩，
+    全部检录选手均晋级——评分页/调试代打浮层/确认页同口径，不再显示触不可及的报名名额。"""
+    adv_raw = ev["advancement_count"] or 0
+    return min(adv_raw, checked_n) if adv_raw and checked_n else adv_raw
+
+
 @app.get("/judge/competition-events/{ceid}/dances/{dance}", response_class=HTMLResponse)
 async def judge_sheet_page(request: Request, ceid: int, dance: str):
     s = require_judge(request)
@@ -1364,12 +1371,8 @@ async def judge_sheet_page(request: Request, ceid: int, dance: str):
     # 盲评公平性：评分页不向裁判提供背番号以外的任何选手信息（姓名/单位不出库）
     # 检录门禁：未检录选手置灰且不可评分
     checked = set(checked_roster(ceid))
-    # R174w 自适应晋级名额：检录不足名额时（如报名 8 人到场 6 人），名额按到场数收缩，
-    # 全部检录选手均晋级——评分页/确认页不再显示触不可及的报名名额
-    adv_raw = ev["advancement_count"] or 0
-    quota_eff = min(adv_raw, len(checked)) if adv_raw and len(checked) else adv_raw
     return templates.TemplateResponse(request, "judge_sheet.html", {
-        "quota_eff": quota_eff,
+        "quota_eff": _quota_eff(ev, len(checked)),
         "ev": ev, "comp": comp, "dance": dance,
         "roster": roster_list, "rows": rows, "checked": checked,
         "is_skating": scoring_kind(ev) == "skating",
@@ -1494,6 +1497,7 @@ async def debug_judge_page(competition_id: int, ceid: int, judge: str, dance: st
             (ceid, judge, dance, num)).fetchone())
     checked = set(checked_roster(ceid))
     return templates.TemplateResponse(request, "judge_sheet.html", {
+        "quota_eff": _quota_eff(ev, len(checked)),   # R174w 调试代打浮层与正式评分页同口径
         "ev": ev, "comp": comp, "dance": dance,
         "roster": roster_list, "rows": rows, "checked": checked,
         "is_skating": scoring_kind(ev) == "skating", "is_mark": scoring_kind(ev) == "mark",
