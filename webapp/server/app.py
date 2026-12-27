@@ -1527,6 +1527,15 @@ async def api_debug_sheet(competition_id: int, request: Request = None):
     ev = _event_or_404(ceid)
     if ev["competition_id"] != competition_id:
         raise HTTPException(status_code=400, detail="场次不属于该赛事")
+    # R174v 与调试生成同口径：pending 场次自动开赛（否则代打后静默不算分）
+    if ev["status"] == "pending":
+        conn = db.get_db()
+        conn.execute("UPDATE events SET status='scoring' WHERE id=?", (ceid,))
+        conn.commit()
+        ev = _event_or_404(ceid)
+        _audit(_actor_name(s), "event_open", "event:{0}".format(ceid),
+               "{0} 调试代打自动开赛".format(ev["code"]), _client_ip(request))
+        sse.bus.publish(competition_id, "event_opened", {"event_id": ceid})
     if dance not in dances_of(ceid):
         raise HTTPException(status_code=400, detail="舞种不属于该场次")
     kind = scoring_kind(ev)

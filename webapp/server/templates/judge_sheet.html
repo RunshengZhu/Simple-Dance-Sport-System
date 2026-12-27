@@ -152,6 +152,7 @@ var CEID = {{ ev.id }}, DANCE = {{ dance|tojson }}, SKATING = {{ is_skating|tojs
 var SUBMIT_URL = '/api/judge/competition-events/' + CEID + '/dances/' + encodeURIComponent(DANCE) + '/sheet';
 {% if debug_judge %}
 var SUBMIT_URL = '/api/events/{{ ev.competition_id }}/debug-sheet';
+var DEBUG_JUDGE = {{ debug_judge|tojson }};   /* R174v 代打提交须带 ceid/judge/dance（此前漏发，提交必 400） */
 {% endif %}
 /* R113 评分说明快捷弹层 */
 (function () {
@@ -533,7 +534,9 @@ async function submitSheet() {
   var okFlip = false;
   if (btn) { btn.disabled = true; btn.dataset.oldText = btn.textContent; btn.textContent = '提交中…'; }
   try {
-    var r = await api('PUT', SUBMIT_URL, {values: collect()});
+    var body = {values: collect()};
+    if (DEBUGJ) { body.ceid = CEID; body.judge = DEBUG_JUDGE; body.dance = DANCE; }
+    var r = await api('PUT', SUBMIT_URL, body);
     el.className = 'ok';
     el.textContent = '已提交' + (r.auto_calculated ? '（全员收齐，已自动计算）' : '，等待其他裁判') + (DEBUGJ ? '（调试代打）' : '');
     var dnCur = document.getElementById('dn-cur');
