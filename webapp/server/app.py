@@ -742,9 +742,18 @@ async def api_competition_update(competition_id: int, request: Request = None):
         raise HTTPException(status_code=400, detail="赛事名称过长")
     date = str(body.get("date") or "").strip()[:10]
     location = str(body.get("location") or "").strip()[:120]
+    award_top_n = body.get("award_top_n")
     conn = db.get_db()
-    conn.execute("UPDATE competitions SET name=?, date=?, location=? WHERE id=?",
-                 (name, date, location, competition_id))
+    if award_top_n is None:
+        conn.execute("UPDATE competitions SET name=?, date=?, location=? WHERE id=?",
+                     (name, date, location, competition_id))
+    else:
+        try:
+            award_top_n = int(award_top_n)
+        except (TypeError, ValueError):
+            award_top_n = 0
+        conn.execute("UPDATE competitions SET name=?, date=?, location=?, award_top_n=? WHERE id=?",
+                     (name, date, location, award_top_n or None, competition_id))
     conn.commit()
     return {"ok": True}
 
@@ -1926,11 +1935,15 @@ def _field_value(f, ev, comp, names, unit, rank, day):
 
 
 def _cert_pages_meta(conn, ev, comp, over, ceid):
-    """按名次展开 → [(背号, 名次, [本人开头的名单]), ...]"""
+    """按名次展开 → [(背号, 名次, [本人开头的名单]), ...]。
+    R174w 赛事设置 award_top_n：仅录取前 N 名（按名次值截断——第 N 名并列同分同证）。"""
     res = load_results(ceid)
     if not res or not res.get("overall_results"):
         raise HTTPException(status_code=400, detail="该场次暂无已计算成绩")
     ranks = sorted(res["overall_results"], key=lambda r: (float(r["rank"]), str(r["competitor_number"])))
+    top_n = comp.get("award_top_n") if isinstance(comp, dict) else comp["award_top_n"]
+    if top_n:
+        ranks = [r for r in ranks if float(r["rank"]) <= float(top_n)]
     day = (comp["date"] or "").strip() or time.strftime("%Y-%m-%d")
     pages = []
     for r0 in ranks:
@@ -2027,9 +2040,12 @@ async def api_certs_data(competition_id: int, ceid: int, request: Request = None
     conn = db.get_db()
     res = load_results(ceid)
     over = _cert_overrides(conn, ceid)
+    top_n = comp.get("award_top_n") if isinstance(comp, dict) else comp["award_top_n"]
     ranks = []
     if res:
         for r0 in res.get("overall_results", []):
+            if top_n and float(r0["rank"]) > float(top_n):
+                continue
             num = str(r0["competitor_number"])
             names, units = _cert_members_auto(conn, ev, num)
             if num in over:
@@ -2038,7 +2054,7 @@ async def api_certs_data(competition_id: int, ceid: int, request: Request = None
                           "names": names, "unit": "、".join(units),
                           "override": num in over})
         ranks.sort(key=lambda x: (x["rank"], x["number"]))
-    return {"ev": {"id": ev["id"], "code": ev["code"], "name": ev["name"],
+    return {"award_top_n": top_n, "ev": {"id": ev["id"], "code": ev["code"], "name": ev["name"],
                    "scoring_type": ev["scoring_type"], "cert_printed_at": ev["cert_printed_at"] if "cert_printed_at" in ev.keys() else ""},
             "ranks": ranks}
 

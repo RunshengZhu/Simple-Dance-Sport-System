@@ -15,6 +15,12 @@
 <div class="card">
   <b>① 选择证书设计</b>
   <div id="design-list" style="margin:8px 0">加载中…</div>
+  <p class="muted" style="margin:4px 0">证书录取名次：<b id="award-now">加载中…</b>（只生成前 N 名，第 N 名并列同分同证；留空=全部名次都发证）</p>
+  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0 0">
+    <input id="award-input" type="number" min="0" style="width:110px" placeholder="前 N 名">
+    <button class="btn small secondary" id="award-save">保存录取名次（管理员）</button>
+    <span class="muted" id="award-msg"></span>
+  </div>
   <p><a class="btn small secondary" href="/events/{{ comp.id }}/cert-design" target="_blank">去设计器调整背景与文本框 →</a></p>
 </div>
 
@@ -33,6 +39,7 @@
 {% endblock %}
 {% block scripts %}
 var CID = {{ comp.id }}, CEID = {{ ev.id }};
+var COMP = {{ {"name": comp["name"], "date": comp["date"] or "", "location": comp["location"] or ""} | tojson }};
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
   return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
 var DATA = null;
@@ -42,7 +49,25 @@ async function load() {
   DATA = await api('GET', '/api/events/' + CID + '/certs/' + CEID);
   await loadDesigns();
   renderRanks();
+  var an = document.getElementById('award-now');
+  if (an) an.textContent = DATA.award_top_n ? ('前 ' + DATA.award_top_n + ' 名') : '全部名次';
+  var ai = document.getElementById('award-input');
+  if (ai && document.activeElement !== ai) ai.value = DATA.award_top_n || '';
 }
+document.getElementById('award-save').onclick = async function () {
+  var btn = this, msg = document.getElementById('award-msg');
+  var v = parseInt(document.getElementById('award-input').value, 10) || 0;
+  btn.disabled = true; msg.textContent = '保存中…';
+  try {
+    const r = await fetch('/api/competitions/' + CID, {method: 'PUT', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: COMP.name, date: COMP.date, location: COMP.location, award_top_n: v})});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || ('HTTP ' + r.status));
+    msg.textContent = '已保存：' + (v ? '只生成前 ' + v + ' 名证书' : '全部名次都发证');
+    toast('证书录取名次已更新', 'ok');
+    load();
+  } catch (e) { msg.textContent = ''; toast(e.message, 'err'); }
+  btn.disabled = false;
+};
 
 /* ① 设计选择（赛事级，来自「⑥ 荣誉证书设计」） */
 async function loadDesigns() {
