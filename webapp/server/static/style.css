@@ -1157,29 +1157,34 @@ tr.scoring-now td { background: rgba(192,57,43,.08); }
 }
 .judge-sheet .score-cell input[type=number] { width: 100%; font-size: 1.15rem; padding: 8px; text-align: center; }
 
-/* 顺位制：左矩阵 + 右槽位 */
-.judge-sheet .skate-wrap { display: flex; gap: 14px; align-items: flex-start; margin: .6rem 0; }
+/* 顺位制：左矩阵 + 右槽位（R174u 名次徽标恒在背号右侧——窄屏不再被挤到背号上方） */
+.judge-sheet .skate-wrap { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; margin: .6rem 0; }
 .judge-sheet .rank-grid {
-  flex: 1 1 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  flex: 1 1 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 8px; max-width: none;
 }
 .judge-sheet .rank-cell {
-  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 10px 6px; gap: 6px; border: 1.5px solid var(--line-strong); border-radius: 12px;
-  min-height: 66px; cursor: grab; user-select: none; -webkit-user-select: none; background: var(--card);
+  position: relative; display: flex; flex-direction: row; align-items: center; justify-content: space-between;
+  padding: 10px 12px; gap: 8px; border: 1.5px solid var(--line-strong); border-radius: 12px;
+  min-height: 56px; cursor: grab; user-select: none; -webkit-user-select: none; background: var(--card);
   touch-action: none;
 }
 .judge-sheet .rank-cell .row-num { font-size: 1.5rem; font-weight: 800; min-width: 0; }
 .judge-sheet .rank-cell.assigned { border-color: var(--acc); background: var(--acc-tint); }
 .judge-sheet .rank-cell.assigned .rank-badge { border: none; background: var(--acc); color: #fff; }
 .judge-sheet .rank-cell.off { opacity: .55; cursor: not-allowed; }
+.judge-sheet .rank-cell .rank-badge { flex: 0 0 auto; }
 .judge-sheet .rank-badge {
-  width: 26px; height: 26px; line-height: 26px; border-radius: 50%;
-  border: 1.5px dashed var(--line-strong); text-align: center; font-weight: 800; font-size: .95rem;
+  width: 34px; height: 34px; line-height: 32px; border-radius: 50%;
+  border: 1.5px dashed var(--line-strong); text-align: center; font-weight: 800; font-size: 1.05rem;
 }
 .judge-sheet .rank-slots {
   flex: 0 0 168px; display: flex; flex-direction: column; gap: 6px;
   position: sticky; top: 8px;
+}
+@media (max-width: 620px) {
+  /* R174u 窄屏：槽位区换行到网格下方占满整行，不再挤压背号区 */
+  .judge-sheet .rank-slots { flex: 1 1 100%; position: static; }
 }
 .judge-sheet .slot {
   display: flex; align-items: center; gap: 10px; padding: 9px 12px;
@@ -1199,7 +1204,8 @@ tr.scoring-now td { background: rgba(192,57,43,.08); }
   font-weight: 800; font-size: 1.2rem; box-shadow: 0 4px 14px rgba(0,0,0,.25);
 }
 @media (max-width: 640px) {
-  .judge-sheet .skate-wrap { flex-direction: column-reverse; }
+  /* R174u 名次槽位区保持在背号矩阵下方（column-reverse 会把槽位压到背号上方，移动端不可用） */
+  .judge-sheet .skate-wrap { flex-direction: column; }
   .judge-sheet .rank-slots { flex: 1 1 auto; width: 100%; position: static; display: grid; grid-template-columns: 1fr 1fr; }
 }
 
@@ -1240,7 +1246,8 @@ tr.scoring-now td { background: rgba(192,57,43,.08); }
 .judge-sheet .slot .slot-num { font-size: 1.45rem; }
 .judge-sheet .rank-slots { gap: 8px; flex: 0 0 190px; }
 @media (max-width: 640px) {
-  .judge-sheet .rank-slots { grid-template-columns: 1fr 1fr; gap: 8px; }
+  /* R174u 覆盖全局 190px 固定宽：窄屏槽位区占满整行、位于背号下方 */
+  .judge-sheet .rank-slots { flex: 1 1 100%; width: 100%; position: static; grid-template-columns: 1fr 1fr; gap: 8px; }
   .judge-sheet .slot { min-height: 60px; }
 }
 .judge-sheet .rank-sheet {
