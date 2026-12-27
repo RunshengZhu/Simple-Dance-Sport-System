@@ -1928,7 +1928,8 @@ def _reportlab_font():
 def _field_value(f, ev, comp, names, unit, rank, day):
     t = f.get("type")
     if t == "name":
-        return names[0] if names else ""
+        # R174w 姓名栏含全部参赛成员：双人 "A / B"（发放对象在前），单人即本人
+        return " / ".join(names) if names else ""
     if t == "names_all":
         return "、".join(names)
     if t == "project":
@@ -1969,8 +1970,9 @@ def _cert_pages_meta(conn, ev, comp, over, ceid):
         if not names:
             names = [num]
         unit = "、".join(units)
-        for nm in names:
-            pages.append((num, rank, [nm] + [x for x in names if x != nm], unit, day))
+        # R174w 一个名次一张证书：姓名列含全部参赛成员（双人=搭档同证；发放对象/持号人在前），
+        # 此前双人按成员拆两页，搭档姓名缺失
+        pages.append((num, rank, names, unit, day))
     return pages
 
 
@@ -2007,8 +2009,7 @@ def _wrap_names(names, font_name, font_size, max_width):
 
 def _cert_draw_page(cv, fields, ev, comp, num, rank, names, unit, day, pw, ph, font="chinese"):
     for f in fields:
-        names_f = [names[0]] if f.get("type") == "name" else names
-        val = _field_value(f, ev, comp, names_f, unit, rank, day)
+        val = _field_value(f, ev, comp, names, unit, rank, day)
         size = float(f.get("size") or 16)
         x = float(f.get("x") or 0) / 100.0 * pw
         y_top = float(f.get("y") or 0) / 100.0 * ph
