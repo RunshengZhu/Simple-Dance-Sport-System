@@ -32,8 +32,8 @@
 {# R149 首屏压缩：标题一行 + 关键参数并入 meta 行，规则说明折叠进「?」（原六层首屏只留两行） #}
 <div class="js-head">
   <h1>{{ dance }}{% if cur_submitted %} <span class="tag ok" title="本舞种已提交，可修改后重新提交">已提交 ✓</span>{% endif %} <span class="quota-badge {% if is_mark %}q-mark{% elif is_skating %}q-skate{% else %}q-score{% endif %}">
-    {% if is_mark %}晋级名额 <b>{{ ev.advancement_count or "按现场通知" }}</b>
-    {% elif is_skating %}{% if ev.advancement_count %}前 <b>{{ ev.advancement_count }}</b> 晋级 · {% endif %}顺位 <b>1~{{ n }}</b>
+    {% if is_mark %}晋级名额 <b>{{ quota_eff or "按现场通知" }}</b>{% if ev.advancement_count and checked|length < ev.advancement_count %} <span class="muted">（报名 {{ ev.advancement_count }} · 到场 {{ checked|length }}，全部检录选手均晋级）</span>{% endif %}
+    {% elif is_skating %}{% if ev.advancement_count %}前 <b>{{ [ev.advancement_count, checked|length] | min }}</b> 晋级 · {% endif %}顺位 <b>1~{{ n }}</b>
     {% else %}评分 <b>0~10</b>{% endif %}
   </span>
   <button type="button" class="btn small secondary" id="guide-btn" title="打分要点">? 规则</button></h1>
@@ -49,7 +49,7 @@
       <li>点背号块<b>选中</b>（再点取消）——矩阵只有背号，干净无干扰</li>
       <li><b>正选</b>：点中的选手晋级；<b>反选</b>：点中的选手淘汰，其余晋级（红色标记）</li>
       <li>评分方式可随时在工具条切换，选择后<b>后续场次自动保持</b></li>
-      <li>本场晋级名额 <b>{{ ev.advancement_count or "按现场通知" }}</b>；提交前底部会提示还差/已满足</li>
+      <li>本场晋级名额 <b>{{ quota_eff or "按现场通知" }}</b>{{ "（到场 %d 不足报名 %d，全部检录选手均晋级）" % (checked|length, ev.advancement_count) if ev.advancement_count and checked|length < ev.advancement_count else "" }}；提交前底部会提示还差/已满足</li>
     </ul>
     {% elif is_skating %}
     <ul>
@@ -82,7 +82,7 @@
   <button type="button" class="btn small secondary" onclick="markAll(1)" id="mk-all">全选</button>
   <button type="button" class="btn small secondary" onclick="markAll(0)" id="mk-clear">清空</button>
   <span class="muted" id="mark-count-line">已选 <span id="mark-count">0</span> / 已检录 <span id="mark-cap">{{ checked|length }}</span>
-  <span id="adv-note" class="muted">{% if ev.advancement_count %}（还差 {{ ev.advancement_count }} 人满足名额 {{ ev.advancement_count }}）{% endif %}</span></span>
+  <span id="adv-note" class="muted">{% if ev.advancement_count %}（名额 {{ quota_eff }}{% if checked|length < ev.advancement_count %} · 到场 {{ checked|length }} 不足报名 {{ ev.advancement_count }}，全部检录选手均晋级{% endif %}）{% endif %}</span></span>
 </div>
 <div class="mark-grid" id="mark-grid">
   {% for num in roster %}
@@ -426,7 +426,7 @@ if (SKATING) {
     var cnt = document.getElementById('mark-count');
     if (cnt) cnt.textContent = tappedRows();
     var done = tappedRows();
-    var ADV = {{ ev.advancement_count or 0 }};
+    var ADV = {{ quota_eff or 0 }};   /* R174w 自适应名额：检录不足时收缩为到场人数 */
     var sub = document.getElementById('submit');
     document.querySelectorAll('.mark-row.off input.val:checked').forEach(function (cb) {
       cb.checked = false;   // 未检录行不允许保留勾选（草稿恢复残留）
@@ -459,8 +459,8 @@ if (SKATING) {
     var msgEl = document.getElementById('msg');
     if (msgEl && msgEl.className === 'err') {
       var advancers2 = (MARK_MODE === 'inverse') ? (CHECKED - done) : done;
-      var need2 = Math.min({{ ev.advancement_count or 0 }}, CHECKED);
-      if ({{ ev.advancement_count or 0 }} > 0 && advancers2 >= need2) { msgEl.className = ''; msgEl.textContent = ''; }
+      var need2 = Math.min({{ quota_eff or 0 }}, CHECKED);
+      if ({{ quota_eff or 0 }} > 0 && advancers2 >= need2) { msgEl.className = ''; msgEl.textContent = ''; }
       else msgEl.textContent = MARK_MODE === 'inverse'
         ? '将晋级不足名额，还需标淘汰'
         : '还有 ' + (CHECKED - done) + ' 支队伍未给 Mark';

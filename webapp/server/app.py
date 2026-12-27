@@ -1259,6 +1259,9 @@ async def judge_home(request: Request):
             "ORDER BY COALESCE(run_seq, 9999), code", (comp["id"],)))
         for ev in evs:
             ev["dances"] = dances_of(ev["id"])
+            # R174w 裁判首页名额自适应：显示 min(晋级名额, 名单人数)
+            ev["roster_n"] = db.get_db().execute("SELECT COUNT(*) c FROM event_competitors WHERE event_id=?",
+                                                 (ev["id"],)).fetchone()["c"]
             ev["run_seq"] = ev["run_seq"] if "run_seq" in ev.keys() else None
             ev["is_final"] = (ev["project_code"], ev["round"] + 1) not in next_rounds   # R135 顺位场标注录取口径
             if ev["status"] == "scoring" and not j_disabled and ev["dances"]:
@@ -1352,7 +1355,12 @@ async def judge_sheet_page(request: Request, ceid: int, dance: str):
     # 盲评公平性：评分页不向裁判提供背番号以外的任何选手信息（姓名/单位不出库）
     # 检录门禁：未检录选手置灰且不可评分
     checked = set(checked_roster(ceid))
+    # R174w 自适应晋级名额：检录不足名额时（如报名 8 人到场 6 人），名额按到场数收缩，
+    # 全部检录选手均晋级——评分页/确认页不再显示触不可及的报名名额
+    adv_raw = ev["advancement_count"] or 0
+    quota_eff = min(adv_raw, len(checked)) if adv_raw and len(checked) else adv_raw
     return templates.TemplateResponse(request, "judge_sheet.html", {
+        "quota_eff": quota_eff,
         "ev": ev, "comp": comp, "dance": dance,
         "roster": roster_list, "rows": rows, "checked": checked,
         "is_skating": scoring_kind(ev) == "skating",
@@ -1399,6 +1407,17 @@ async def api_debug_generate(competition_id: int, request: Request = None):
     if ev["competition_id"] != competition_id:
         raise HTTPException(status_code=400, detail="场次不属于该赛事")
     conn = db.get_db()
+    # R174v 未开场场次自动开赛：收齐判定只认 scoring 状态——此前在 pending 场次点「生成评分」
+    # 会静默不算分，按钮 toast 却提示已计算，发布按钮永不出现（考核赛冒烟实测踩坑）
+    auto_opened = False
+    if ev["status"] == "pending":
+        conn.execute("UPDATE events SET status='scoring' WHERE id=?", (ceid,))
+        conn.commit()
+        auto_opened = True
+        ev = _event_or_404(ceid)
+        _audit(_actor_name(s), "event_open", "event:{0}".format(ceid),
+               "{0} 调试生成自动开赛".format(ev["code"]), _client_ip(request))
+        sse.bus.publish(competition_id, "event_opened", {"event_id": ceid})
     checked = checked_roster(ceid)
     if not checked:
         # 一键调试：未检录则先全部检录
@@ -1437,8 +1456,11 @@ async def api_debug_generate(competition_id: int, request: Request = None):
     _audit(_actor_name(s), "debug_generate", "event:{0}".format(ceid),
            "{0} 生成 {1} 裁判 × {2} 舞种评分".format(ev["code"], len(jcodes), len(dances)), _client_ip(request))
     sse.bus.publish(competition_id, "score_submitted", {"event_id": ceid, "debug": True})
-    auto = _auto_calculate_if_ready(_event_or_404(ceid), comp)
-    return {"ok": True, "judges": jcodes, "dances": dances, "checked": len(checked), "auto_calculated": auto}
+    ev_now = _event_or_404(ceid)
+    auto = _auto_calculate_if_ready(ev_now, comp)
+    return {"ok": True, "judges": jcodes, "dances": dances, "checked": len(checked),
+            "auto_calculated": auto, "auto_opened": auto_opened,
+            "status": ev_now["status"], "note": _auto_calc_notes.get(ceid, "")}
 
 
 @app.get("/events/{competition_id}/debug-judge/{ceid}/{judge}/{dance}", response_class=HTMLResponse)

@@ -30,7 +30,7 @@
 {% endif %}
 
 {% if plan.solo %}
-<h2>本场成绩（晋级情况） <span class="muted">{{ plan.solo.event.code }} · 晋级 {{ plan.solo.event.advancing|length }} / 名额 {{ plan.solo.event.adv or "—" }}</span></h2>
+<h2>本场成绩（晋级情况） <span class="muted">{{ plan.solo.event.code }} · 晋级 {{ plan.solo.event.advancing|length }} / 名额 {{ plan.solo.event.adv or "—" }}{% if plan.solo.event.adv and plan.solo.event.advancing|length < plan.solo.event.adv %} · 到场不足名额，按实际 {{ plan.solo.event.advancing|length }} 人晋级{% endif %}</span></h2>
 <div class="adv-tables-wrap">
   <div class="card adv-next-tbl">
     <div class="adv-next-head">

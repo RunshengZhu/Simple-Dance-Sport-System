@@ -68,9 +68,15 @@ var DEBUG = localStorage.getItem('rb-debug') === '1';
 var DBG_BUSY = false;
 async function debugGenerate(id) {
   if (DBG_BUSY) return;
-  if (!confirm('生成该场全部启用裁判的全部舞种评分？（未检录将自动全检录，生成后自动计算）')) return;
+  if (!confirm('生成该场全部启用裁判的全部舞种评分？（未开场自动开赛、未检录自动全检录，收齐后自动计算）')) return;
   DBG_BUSY = true;
-  try { await api('POST', '/api/events/' + CID + '/debug-generate', {ceid: id}); toast('已生成评分并计算', 'ok'); await load(); }
+  try {
+    const d = await api('POST', '/api/events/' + CID + '/debug-generate', {ceid: id});
+    if (d.auto_calculated) toast('已生成评分，收齐自动计算完成——可发布 / 晋级确认', 'ok');
+    else if (d.note) toast('已生成评分，但计算失败：' + d.note, 'err');
+    else toast('已生成评分；评分未收齐，收齐后将自动计算', 'ok');
+    await load();
+  }
   catch (e) { toast(e.message, 'err'); }
   finally { DBG_BUSY = false; }
 }
@@ -155,9 +161,13 @@ function render() {
     }).join(' ');
     var progTxt = e.total_pairs ? (e.submitted_pairs + '/' + e.total_pairs + ' · ' + prog + '%') : '—';
     var checkedTxt = rosterN ? (checkedN + '/' + rosterN) : '—';
-    var advMetric = '<span class="rb-metric"><span class="rb-k">晋级</span><span class="rb-v">' + e.advancement_count + '</span></span>';
-    if (prelim && done) advMetric = '<span class="rb-metric"><span class="rb-k">晋级</span><span class="rb-v">' + e.advancement_count +
-      (e.adv_done ? ' · 已回填 ✓' : ' · 待确认') + '</span></span>';
+    /* R174w 晋级名额自适应：检录/到场不足报名名额时按实际人数收缩 */
+    var advBase = (e.checked && e.checked.length) ? e.checked.length : (e.roster ? e.roster.length : 0);
+    var advEff = e.advancement_count ? Math.min(e.advancement_count, advBase || e.advancement_count) : 0;
+    var advEffNote = (advEff && advEff < e.advancement_count) ? '（到场 ' + advBase + '，按实际晋级）' : '';
+    var advMetric = '<span class="rb-metric"><span class="rb-k">晋级</span><span class="rb-v">' + (advEff || '—') + advEffNote + '</span></span>';
+    if (prelim && done) advMetric = '<span class="rb-metric"><span class="rb-k">晋级</span><span class="rb-v">' + advEff +
+      (advEffNote || '') + (e.adv_done ? ' · 已回填 ✓' : ' · 待确认') + '</span></span>';
     // R100b 行卡分层：头部（序号/编号/名称/状态/动作）+ 指标条（块化，独立行）
     html += '<div class="card rb-row' + (e.status === 'scoring' ? ' scoring-now' : '') + '" data-ceid="' + e.id + '" data-st="' + e.status + '">' +
       '<div class="rb-head">' +

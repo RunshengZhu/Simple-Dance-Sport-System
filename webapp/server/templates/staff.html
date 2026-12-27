@@ -69,7 +69,7 @@
     <span class="tag {{ 'warn' if ev.status == 'scoring' else 'gray' }} st-status">{{ '● 评分中' if ev.status == 'scoring' else '待开始' }}</span>
     <span class="muted">{% if ev.project_name %}{{ ev.project_name }} · {% endif %}第{{ ev.round }}轮</span>
     <span class="tag" id="prog-{{ ev.id }}">检录 {{ ev.checked_n }} / {{ ev.total }}</span>
-    {% if ev.advancement_count %}<span class="tag ok">晋级 {{ ev.advancement_count }}</span>{% endif %}
+    {% if ev.advancement_count %}{% set adv_n = [ev.advancement_count, ev.roster|length] | min %}<span class="tag ok">晋级 {{ adv_n }}{% if adv_n < ev.advancement_count %}（到场 {{ ev.roster|length }}）{% endif %}</span>{% endif %}
   </h3>
   <div class="chip-row">
     {% for r in ev.roster %}
