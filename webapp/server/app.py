@@ -1970,9 +1970,10 @@ def _cert_pages_meta(conn, ev, comp, over, ceid):
         if not names:
             names = [num]
         unit = "、".join(units)
-        # R174w 一个名次一张证书：姓名列含全部参赛成员（双人=搭档同证；发放对象/持号人在前），
-        # 此前双人按成员拆两页，搭档姓名缺失
-        pages.append((num, rank, names, unit, day))
+        # R174w 一人一张：每页姓名含全部参赛成员，本页发放对象姓名排在最前
+        # （双人=两张，各自 "本人 / 搭档"；组队=每人一张全队名单）
+        for nm in names:
+            pages.append((num, rank, [nm] + [x for x in names if x != nm], unit, day))
     return pages
 
 
