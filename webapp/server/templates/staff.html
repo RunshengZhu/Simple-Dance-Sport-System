@@ -17,11 +17,7 @@
    R149 的「当前场次条」已由场序轴取代（轴上红色 chip 即评分中场） #}
 <div class="card st-filter">
   <div class="st-toolbar">
-    <div class="status-filter">
-      <button class="sf-btn active" data-f="all">全部 <span class="sf-n"></span></button>
-      <button class="sf-btn" data-f="need">进行中 <span class="sf-n"></span></button>
-      <button class="sf-btn" data-f="done">已完成 <span class="sf-n"></span></button>
-    </div>
+    <button class="btn" id="locate-scoring">📍 定位当前评分场次</button>
     <input id="staff-search" placeholder="搜场名/编号，回车跳转" autocomplete="off" enterkeyhint="search">
     <button class="btn secondary" id="scene-index-btn" aria-expanded="false" aria-haspopup="dialog">索引</button>
   </div>
@@ -139,48 +135,24 @@ document.querySelectorAll('[data-open]').forEach(function (b) {
 
 /* ---------- 场次筛选（R160：按钮带计数） ---------- */
 function visibleCards() {
+  /* R174x 移除状态筛选：全部场次常显（状态刷新引发的显隐重排是「乱跳」根因），定位交给按钮/场序轴 */
   var out = [];
-  document.querySelectorAll('.st-event').forEach(function (card) {
-    var st = card.dataset.status;
-    var okMode = mode === 'all' ||
-      (mode === 'need' && (card.dataset.need === '1' || st === 'scoring')) ||
-      (mode === 'done' && (st === 'calculated' || st === 'published'));
-    card.style.display = okMode ? '' : 'none';
-    if (okMode) out.push(card);
-  });
+  document.querySelectorAll('.st-event').forEach(function (card) { out.push(card); });
   return out;
-}
-function paintCounts() {
-  var n = {all: 0, need: 0, done: 0};
-  document.querySelectorAll('.st-event').forEach(function (card) {
-    var st = card.dataset.status;
-    n.all += 1;
-    if (card.dataset.need === '1' || st === 'scoring') n.need += 1;
-    if (st === 'calculated' || st === 'published') n.done += 1;
-  });
-  document.querySelectorAll('.status-filter .sf-btn').forEach(function (x) {
-    var el = x.querySelector('.sf-n');
-    if (el) el.textContent = n[x.dataset.f] || 0;
-  });
 }
 function apply() {
   var shown = visibleCards().length;
   var empty = document.getElementById('staff-empty');
   if (empty) empty.style.display = shown ? 'none' : '';
-  paintCounts();
 }
-function setMode(m) {
-  mode = m;
-  document.querySelectorAll('.status-filter .sf-btn').forEach(function (x) {
-    x.classList.toggle('active', x.dataset.f === m);
-  });
-}
-document.querySelectorAll('.status-filter .sf-btn').forEach(function (b) {
-  b.addEventListener('click', function () {
-    setMode(b.dataset.f);
-    apply();
-    saveUIState();
-  });
+function setMode() { /* R174x 筛选已移除，保留空函数兼容旧调用 */ }
+
+/* R174x 一键定位正在评分的场次 */
+document.getElementById('locate-scoring').addEventListener('click', function () {
+  var card = document.querySelector('.st-event[data-status="scoring"]') ||
+             document.querySelector('.st-event[data-need="1"]');
+  if (!card) { toast('当前没有进行评分的场次', 'err'); return; }
+  ensureCard(card);
 });
 
 /* ---------- R160 跳转原语：目标卡被筛选隐藏时自动切「全部」，instant 滚动 + 闪烁 ---------- */
@@ -419,6 +391,7 @@ function refreshDoneItem(ceid, quiet) {
     var r1 = fresh.getBoundingClientRect();
     var dh = r1.height - r0.height;
     if (r0.bottom < 80 && dh) window.scrollTo({top: y0 + dh, behavior: 'instant'});
+    else if (r0.top < window.innerHeight && dh) window.scrollTo({top: y0 + dh, behavior: 'instant'});
     if (open) {   /* 保持展开态（重算场景不收起） */
       var body = fresh.querySelector('.done-body'), btn = fresh.querySelector('.toggle-done');
       if (body && btn) { body.classList.add('open'); btn.textContent = '收起 ▴'; btn.setAttribute('aria-expanded', 'true'); btn.classList.add('secondary'); }

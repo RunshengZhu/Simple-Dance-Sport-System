@@ -1375,14 +1375,16 @@ async def judge_sheet_page(request: Request, ceid: int, dance: str):
         c0.execute("UPDATE events SET status='scoring', published=0 WHERE id=?", (ceid,))
         c0.commit()
     roster_list = roster(ev["id"])
+    checked = set(checked_roster(ceid))
     rows = {}
     for num in roster_list:
+        # R174x 未检录行不回显历史作答：检录撤销后该号的旧分残留在置灰行上，
+        # 随草稿/回显反复复活，提交被服务器拒绝且无法自行清除（考核赛实测）
         rows[num] = db.rowdict(db.get_db().execute(
             "SELECT * FROM score_records WHERE event_id=? AND judge_code=? AND dance_name=? AND competitor_number=?",
-            (ev["id"], s["judge_code"], dance, num)).fetchone())
+            (ev["id"], s["judge_code"], dance, num)).fetchone()) if num in checked else None
     # 盲评公平性：评分页不向裁判提供背番号以外的任何选手信息（姓名/单位不出库）
     # 检录门禁：未检录选手置灰且不可评分
-    checked = set(checked_roster(ceid))
     return templates.TemplateResponse(request, "judge_sheet.html", {
         "quota_eff": _quota_eff(ev, len(checked)),
         "ev": ev, "comp": comp, "dance": dance,
@@ -1502,12 +1504,12 @@ async def debug_judge_page(competition_id: int, ceid: int, judge: str, dance: st
     if dance not in ev_dances:
         raise HTTPException(status_code=400, detail="舞种不属于该场次")
     roster_list = roster(ceid)
+    checked = set(checked_roster(ceid))
     rows = {}
     for num in roster_list:
         rows[num] = db.rowdict(db.get_db().execute(
             "SELECT * FROM score_records WHERE event_id=? AND judge_code=? AND dance_name=? AND competitor_number=?",
-            (ceid, judge, dance, num)).fetchone())
-    checked = set(checked_roster(ceid))
+            (ceid, judge, dance, num)).fetchone()) if num in checked else None
     return templates.TemplateResponse(request, "judge_sheet.html", {
         "quota_eff": _quota_eff(ev, len(checked)),   # R174w 调试代打浮层与正式评分页同口径
         "ev": ev, "comp": comp, "dance": dance,

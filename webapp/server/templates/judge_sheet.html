@@ -174,6 +174,8 @@ function collect() {
   var values = {};
   document.querySelectorAll('.val').forEach(function (el) {
     var num = el.dataset.num;
+    var row = el.closest('.mark-row, .rank-row, .score-row');
+    if (row && row.classList.contains('off')) return;   /* R174x 未检录行不进载荷 */
     if (SKATING) { if (el.value !== '') values[num] = parseInt(el.value, 10); }
     else if (SCORE) { if (el.value !== '') values[num] = parseFloat(el.value); }
     else values[num] = el.checked;
@@ -390,6 +392,7 @@ if (SKATING) {
     rowsAll().forEach(function (row) { setV(row, ''); });
     selected = null; closeSheet();
     renderSkating();
+    if (typeof window.__saveSheetDraft === 'function') window.__saveSheetDraft();   /* R174x 立即覆盖草稿，防止残值复活 */
   });
   buildSlots();
   renderSkating();
@@ -560,6 +563,20 @@ function refreshOffState() {
     (d.checked || []).forEach(function (x) { set[String(x)] = 1; });
     document.querySelectorAll('.mark-row, .rank-row, .score-row').forEach(function (row) {
       var ok = !!set[String(row.dataset.num)];
+      if (!ok) {
+        /* R174x 检录撤销/未检录行：清空任何作答残值（幂等）——此前残值随 collect 进入载荷被
+           服务器拒绝，且置灰后隐藏值无法通过界面清除、草稿自动恢复会反复复活残值 */
+        var stale = false;
+        row.querySelectorAll('input.val').forEach(function (el) {
+          if (el.type === 'checkbox' ? el.checked : el.value !== '') { stale = true; }
+        });
+        if (stale) {
+          row.querySelectorAll('input.val').forEach(function (el) {
+            if (el.type === 'checkbox') el.checked = false; else el.value = '';
+          });
+          if (typeof window.__saveSheetDraft === 'function') window.__saveSheetDraft();
+        }
+      }
       row.classList.toggle('off', !ok);
       row.querySelectorAll('input, select, button').forEach(function (el) {
         if (el.type === 'hidden') return;
@@ -578,6 +595,7 @@ function refreshOffState() {
     else if (typeof renderScore === 'function') renderScore();
   }).catch(function () {});
 }
+refreshOffState();   /* R174x 载入即清理未检录行残值（不等首个 SSE 事件） */
 {% if not debug_judge %}
 connectSSE('/api/events/' + CID + '/stream', {
   competition_event_opened: softReload,
@@ -624,6 +642,8 @@ var TRIAL = {{ trial|tojson }};
       if (!el) return;
       var num = el.dataset.num;
       if (!(num in vals)) return;
+      var row = el.closest('.mark-row, .rank-row, .score-row');
+      if (row && row.classList.contains('off')) return;   /* R174x 未检录行不恢复旧作答 */
       var v = vals[num];
       if (el.type === 'checkbox') { el.checked = !!v; }
       else { el.value = v; }
