@@ -3,113 +3,34 @@
 {% block bodyclass %}{% endblock %}
 {% block nav %}<span>{{ judge_code }}</span><a href="#" onclick="api('POST','/api/logout').then(()=>location='{% if comp %}/competitions/{{ comp.id }}/login?role=judge{% else %}/competitions{% endif %}')">退出</a>{% endblock %}
 {% block content %}
-<h1>裁判工作台{% if comp %} · {{ comp.name }}{% endif %}<span id="j-progress"></span></h1>
-{% if not assignments %}<div class="card"><p style="margin:6px 0">
-    暂无进行中的评分场次。场次由主持人/管理员「开赛」后出现在这里；
-    可稍后刷新本页，或联系赛事管理员。</p></div>{% endif %}
-{% if assignments %}
-<div class="card judge-now">
-  <b>● 正在评分 · 快速进入</b>
-  <div class="jn-list">
-  {% for a in assignments %}
-    {% if a.first_undone %}
-    <a class="btn jn-btn" href="/judge/competition-events/{{ a.id }}/dances/{{ a.first_undone }}">
-      <span class="st-seq">{{ a.run_seq or "—" }}</span>{{ a.name }} · {{ a.first_undone }}</a>
-    {% endif %}
-  {% endfor %}
-  </div>
-</div>
-{% endif %}
-<h2>完整赛程
-  <span class="seg" id="jh-seg">
-    <button type="button" class="seg-btn" data-f="todo">待评 / 进行中</button>
-    <button type="button" class="seg-btn" data-f="upcoming">待开赛</button>
-    <button type="button" class="seg-btn seg-on" data-f="all">全部</button>
-  </span>
-  <span class="muted">评分中的场次可点击进入打分</span></h2>
-{% for a in schedule %}
-<div class="card jh-card {% if a.status == 'scoring' %}jh-scoreable{% endif %}" data-st="{{ a.status }}" data-mine="{{ 1 if a.my_done else 0 }}">
-  <h2><span class="st-seq">{{ a.run_seq or "—" }}</span>{{ a.name }}
-    {% if a.break_minutes %}<span class="tag acc">本场前休息 {{ a.break_minutes }} 分钟</span>{% endif %}
-    {% if a.status == 'scoring' %}<span class="tag acc">● 评分中</span>
-    {% elif a.status == 'published' %}<span class="tag ok">已发布</span>
-    {% elif a.status == 'calculated' %}<span class="tag acc">已计算</span>
-    {% else %}<span class="tag gray">待开始</span>{% endif %}
-    <span class="quota-badge {% if a.scoring_type == 'Mark制' %}q-mark{% elif a.scoring_type == '顺位法' %}q-skate{% else %}q-score{% endif %}">
-    {% set quota_eff = ([a.advancement_count, a.roster_n] | min) if a.roster_n else a.advancement_count %}
-    {% if a.scoring_type == 'Mark制' %}晋级名额 <b>{{ quota_eff or "现场通知" }}</b>{% if a.advancement_count and a.roster_n and quota_eff < a.advancement_count %} <span class="muted">（到场 {{ a.roster_n }}）</span>{% endif %}
-    {% elif a.scoring_type == '顺位法' %}{% if a.advancement_count and not a.is_final %}前 <b>{{ quota_eff }}</b> 晋级 · {% endif %}顺位排名
-    {% else %}评分 0~10{% endif %}</span>
-    <span class="muted">第{{ a.round }}轮</span></h2>
-  {% if a.status == 'scoring' and a.dances and not j_disabled %}
-  <p>舞种：
-  {% for d in a.dances %}
-    <a class="btn" href="/judge/competition-events/{{ a.id }}/dances/{{ d }}">{{ d }}
-      {% for st in a.my_done %}{% if st.dance == d and st.submitted %}✓{% endif %}{% endfor %}</a>
-  {% endfor %}
-  </p>
-  {% elif a.status == 'scoring' and j_disabled %}
-  <p class="muted">⛔ 您已被管理员停用本场评分。</p>
-  {% elif a.status == 'pending' %}
-  <p class="muted">待开赛——主持人/管理员开赛后可打分。</p>
-  {% elif a.status == 'calculated' %}
-  <p class="muted">成绩整理中。</p>
-  {% elif a.status == 'published' %}
-  <p class="muted">成绩已公示。</p>
+{# R174y 裁判首页 = 等待页：评分流程由主持人逐舞开放控制，页面自动跳转，不再提供导航 #}
+<div class="card" style="text-align:center;padding:48px 24px;margin-top:8vh">
+  {% if j_disabled %}
+  <p class="err" style="font-size:1.05rem">⛔ 您已被管理员禁用评分，只能查看，无法提交。</p>
+  {% elif current_url %}
+  <p style="font-size:1.15rem"><b>● 正在评分</b></p>
+  <p style="font-size:1.35rem;font-weight:800;margin:10px 0">{{ current_label }}</p>
+  <p class="muted">正在进入打分页面…</p>
+  {% else %}
+  <p style="font-size:1.15rem;font-weight:700">等待主持人开场…</p>
+  <p class="muted" style="margin:10px 0 0">开场后本页会自动进入打分页面，无需任何操作。</p>
   {% endif %}
 </div>
-{% endfor %}
-{% set onb_key = "judge" %}{% include "_onboarding.html" %}
 {% endblock %}
 {% block scripts %}
 var CID = {{ comp.id if comp else 0 }};
-/* R149：完整赛程默认只看「待评 / 进行中」，已完成的 40+ 张卡不再把当前工作淹没。
-   「全部」一键切回旧视图；选择记忆在本次页面内。 */
-(function () {
-  var seg = document.getElementById('jh-seg');
-  if (!seg) return;
-  function apply(f) {
-    document.querySelectorAll('.jh-card').forEach(function (c) {
-      var st = c.dataset.st, mine = c.dataset.mine === '1';
-      var show = f === 'all' ||
-        (f === 'todo' && (st === 'scoring' || st === 'calculated')) ||
-        (f === 'upcoming' && st === 'pending');
-      c.style.display = show ? '' : 'none';
-    });
-    seg.querySelectorAll('.seg-btn').forEach(function (b) { b.classList.toggle('seg-on', b.dataset.f === f); });
-  }
-  seg.addEventListener('click', function (e) {
-    var b = e.target.closest('.seg-btn');
-    if (b) apply(b.dataset.f);
-  });
-  var firstScoring = document.querySelector('.jh-card[data-st="scoring"]');
-  apply(firstScoring ? 'todo' : 'all');
-})();
-/* J3：待评/已评计数徽章 */
-(function () {
-  var cards = Array.prototype.slice.call(document.querySelectorAll('.card'));
-  var total = 0, judged = 0;
-  cards.forEach(function (c) {
-    var links = c.querySelectorAll('a.btn');
-    if (!links.length) return;
-    total += 1;
-    var allDone = Array.prototype.every.call(links, function (a) { return a.textContent.indexOf('✓') >= 0; });
-    if (allDone) judged += 1;
-  });
-  var h = document.getElementById('j-progress');
-  if (h && total) {
-    var t = document.createElement('span');
-    t.className = 'tag ' + (judged === total ? 'ok' : 'warn');
-    t.textContent = judged === total ? '已全部评分 ' + judged + '/' + total : '待评 ' + (total - judged) + '/' + total;
-    h.appendChild(t);
-  }
-})();
-/* R148：不再监听 score_submitted——工作台展示的都是「自己」的提交态（评分页就地更新），
-   他人提交不改变本页内容；过去每次他人提交都整页重载，12 裁判同场时所有裁判端反复白屏。 */
+var CURRENT_URL = {{ current_url | tojson }};
+if (CURRENT_URL) location.replace(CURRENT_URL);
 if (CID) connectSSE('/api/events/' + CID + '/stream', {
-  competition_event_opened: softReload,
-  competition_event_closed: softReload,
-  roster_changed: softReload,
-  score_returned: softReload
-}, softReload, 6000);
+  dance_opened: function (p) {
+    if (p && p.event_id && p.dance) {
+      location.replace('/judge/competition-events/' + p.event_id + '/dances/' + encodeURIComponent(p.dance));
+    }
+  },
+  competition_event_opened: function (p) {
+    if (p && p.event_id && p.dance) {
+      location.replace('/judge/competition-events/' + p.event_id + '/dances/' + encodeURIComponent(p.dance));
+    } else location.reload();
+  }
+}, null, 8000);
 {% endblock %}

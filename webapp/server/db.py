@@ -194,6 +194,9 @@ def init_db():
     if "judges_disabled" not in comp_cols:
         conn.execute("ALTER TABLE competitions ADD COLUMN judges_disabled TEXT DEFAULT ''")   # R112：禁用裁判名单（逗号分隔；空=全部启用）
         conn.execute("ALTER TABLE competitions ADD COLUMN award_top_n INTEGER")   # R174w 证书录取名次（前 N；空=全部名次都发证）
+    ev_cols = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
+    if "current_dance" not in ev_cols:
+        conn.execute("ALTER TABLE events ADD COLUMN current_dance TEXT DEFAULT ''")   # R174y 舞种级开场推进：当前开放评分的舞种（空=兼容旧数据）
     if "is_trial" not in comp_cols:
         conn.execute("ALTER TABLE competitions ADD COLUMN is_trial INTEGER DEFAULT 0")   # R122c：试用赛（练习专用，公开侧隐藏，评分页刷新即重置）
     if "is_debug" not in comp_cols:

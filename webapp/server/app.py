@@ -1255,38 +1255,26 @@ async def trial_judge(request: Request):
 
 @app.get("/judge", response_class=HTMLResponse)
 async def judge_home(request: Request):
+    """R174y 裁判首页 = 等待页：主持人开场后自动跳转当前舞种评分页，不再自由导航。"""
     s = require_judge(request)
     comp = _current_competition(request)
-    assignments = []
-    schedule = []   # R131：完整赛程（全部场次，可评的带舞种入口）
+    current_url, current_label = "", ""
+    j_disabled = False
     if comp:
         disabled = _disabled_judges(comp["id"])
         j_disabled = s["judge_code"] in disabled
-        next_rounds = {(r["project_code"], r["round"]) for r in db.rows(db.get_db().execute(
-            "SELECT DISTINCT project_code, round FROM events WHERE competition_id=?", (comp["id"],)))}
-        evs = db.rows(db.get_db().execute(
-            "SELECT * FROM events WHERE competition_id=? "
-            "ORDER BY COALESCE(run_seq, 9999), code", (comp["id"],)))
-        for ev in evs:
-            ev["dances"] = dances_of(ev["id"])
-            # R174w 裁判首页名额自适应：显示 min(晋级名额, 名单人数)
-            ev["roster_n"] = db.get_db().execute("SELECT COUNT(*) c FROM event_competitors WHERE event_id=?",
-                                                 (ev["id"],)).fetchone()["c"]
-            ev["run_seq"] = ev["run_seq"] if "run_seq" in ev.keys() else None
-            ev["is_final"] = (ev["project_code"], ev["round"] + 1) not in next_rounds   # R135 顺位场标注录取口径
-            if ev["status"] == "scoring" and not j_disabled and ev["dances"]:
-                st_list = _judge_sheet_status(ev["id"], s["judge_code"])
-                ev["my_done"] = st_list
-                # R112f 快速进入：直达第一个未提交的舞种（全提交则回第一舞种查看）
-                ev["first_undone"] = next((d["dance"] for d in st_list if not d["submitted"]),
-                                          st_list[0]["dance"] if st_list else None)
-                assignments.append(ev)
-            else:
-                ev["my_done"] = None   # R149：模板按此渲染 data-mine 过滤标记
-            schedule.append(ev)
+        if not j_disabled:
+            scoring = db.rows(db.get_db().execute(
+                "SELECT * FROM events WHERE competition_id=? AND status='scoring' AND current_dance!='' "
+                "ORDER BY COALESCE(run_seq, 9999), code", (comp["id"],)))
+            ev = next((e for e in scoring if e["current_dance"] in dances_of(e["id"])), None)
+            if ev:
+                current_url = "/judge/competition-events/{0}/dances/{1}".format(
+                    ev["id"], urllib.parse.quote(ev["current_dance"]))
+                current_label = "{0} · {1}".format(ev["code"], ev["current_dance"])
     return templates.TemplateResponse(request, "judge_home.html", {
-        "comp": comp, "judge_code": s["judge_code"], "assignments": assignments,
-        "schedule": schedule, "j_disabled": j_disabled})
+        "request": request, "comp": comp, "judge_code": s["judge_code"],
+        "current_url": current_url, "current_label": current_label, "j_disabled": j_disabled})
 
 
 def _judge_sheet_status(event_id, judge_code):
@@ -1374,6 +1362,14 @@ async def judge_sheet_page(request: Request, ceid: int, dance: str):
         c0.execute("DELETE FROM results WHERE event_id=?", (ceid,))
         c0.execute("UPDATE events SET status='scoring', published=0 WHERE id=?", (ceid,))
         c0.commit()
+    # R174y 舞种级开场：裁判页跟随主持人推进——待赛回到等待页，非当前舞种重定向当前舞种
+    cur_dance = (ev["current_dance"] if "current_dance" in ev.keys() else "") or ""
+    if ev["status"] == "pending":
+        return RedirectResponse("/judge", status_code=302)
+    if ev["status"] == "scoring" and cur_dance and dance != cur_dance:
+        return RedirectResponse(
+            "/judge/competition-events/{0}/dances/{1}".format(ceid, urllib.parse.quote(cur_dance)),
+            status_code=302)
     roster_list = roster(ev["id"])
     checked = set(checked_roster(ceid))
     rows = {}
@@ -1483,6 +1479,9 @@ async def api_debug_generate(competition_id: int, request: Request = None):
            "{0} 生成 {1} 裁判 × {2} 舞种评分".format(ev["code"], len(jcodes), len(dances)), _client_ip(request))
     sse.bus.publish(competition_id, "score_submitted", {"event_id": ceid, "debug": True})
     ev_now = _event_or_404(ceid)
+    if dances:
+        db.get_db().execute("UPDATE events SET current_dance=? WHERE id=?", (dances[-1], ceid))
+        db.get_db().commit()
     auto = _auto_calculate_if_ready(ev_now, comp)
     return {"ok": True, "judges": jcodes, "dances": dances, "checked": len(checked),
             "auto_calculated": auto, "auto_opened": auto_opened,
@@ -3475,15 +3474,43 @@ async def api_open(ceid: int, request: Request = None):
                      [ceid] + roster_list)
     for num in roster_list:
         conn.execute("INSERT OR IGNORE INTO event_competitors(event_id, competitor_number) VALUES(?,?)", (ceid, num))
-    conn.execute("UPDATE events SET status='scoring' WHERE id=?", (ceid,))
+    ds = dances_of(ceid)
+    first_dance = ds[0] if ds else ""
+    conn.execute("UPDATE events SET status='scoring', current_dance=? WHERE id=?", (first_dance, ceid))
     conn.commit()
     # R133 开赛补审计：roster 全量入审计（comp21 事故因 api_open 无审计而无法归因客户端）
     _audit(_actor_name(s), "event_open", "event:{0}".format(ceid),
            "{0} 开赛 roster={1}{2}".format(ev["code"], ",".join(roster_list),
                                            "（reset 清场重建）" if body.get("reset") else ""),
            _client_ip(request))
-    sse.bus.publish(comp["id"], "competition_event_opened", {"event_id": ceid, "roster": roster_list})
-    return {"ok": True, "roster": roster_list, "reset_scores": had_scores}
+    sse.bus.publish(comp["id"], "competition_event_opened",
+                    {"event_id": ceid, "roster": roster_list, "dance": first_dance})
+    if first_dance:
+        # R174y 舞种级开场：开赛即开放首舞，裁判页据此自动跳转
+        sse.bus.publish(comp["id"], "dance_opened", {"event_id": ceid, "dance": first_dance})
+    return {"ok": True, "roster": roster_list, "reset_scores": had_scores, "dance": first_dance}
+
+
+@app.post("/api/competition-events/{ceid}/open-dance")
+async def api_open_dance(ceid: int, request: Request = None):
+    """R174y 舞种级开场推进：开放指定舞种评分，裁判页据此自动跳转（多舞种场次逐舞开放）。"""
+    s = require_staff(request, None)
+    if s["role"] not in ("host", "admin"):
+        raise HTTPException(status_code=403, detail="仅主持人或管理员可开放舞种")
+    ev, comp = _require_active_event(ceid)
+    body = await request.json()
+    dance = str(body.get("dance") or "").strip()
+    if ev["status"] != "scoring":
+        raise HTTPException(status_code=400, detail="场次未开赛——先开场再逐舞开放")
+    ds = dances_of(ceid)
+    if dance not in ds:
+        raise HTTPException(status_code=400, detail="舞种不属于该场次")
+    db.get_db().execute("UPDATE events SET current_dance=? WHERE id=?", (dance, ceid))
+    db.get_db().commit()
+    _audit(_actor_name(s), "dance_open", "event:{0}".format(ceid),
+           "{0} 开放舞种评分：{1}".format(ev["code"], dance), _client_ip(request))
+    sse.bus.publish(comp["id"], "dance_opened", {"event_id": ceid, "dance": dance})
+    return {"ok": True, "dance": dance}
 
 
 @app.post("/api/competition-events/{ceid}/close")
@@ -4243,6 +4270,10 @@ async def api_submit_sheet(ceid: int, dance: str, request: Request = None):
         raise HTTPException(status_code=400, detail="场次已关闭评分")
     if dance not in dances_of(ceid):   # R82：舞种必须属于本场次——防自动化/误操作污染评分记录
         raise HTTPException(status_code=400, detail="舞种不属于该场次")
+    # R174y 舞种级开场：裁判只能提交当前开放舞种（流程由主持人控制）
+    cur_dance = ev["current_dance"] if "current_dance" in ev.keys() else ""
+    if cur_dance and dance != cur_dance:
+        raise HTTPException(status_code=400, detail="该舞种未开放评分（当前舞种：{0}）".format(cur_dance))
     body = await request.json()
     roster_list = set(roster(ceid))
     checked = set(checked_roster(ceid))
@@ -7189,6 +7220,8 @@ async def api_runboard(competition_id: int, request: Request = None):
             "cert_needed": ev["status"] == "published" and ev["scoring_type"] in ("顺位法", "评分制"),
             "cert_printed": bool(ev["cert_printed_at"]) if "cert_printed_at" in ev.keys() else False,
             "dances": dances, "roster": roster_list, "checked": checked,
+            "current_dance": (ev["current_dance"] if "current_dance" in ev.keys() else "") or "",
+            "is_current": bool(ev["current_dance"]) and ev["status"] == "scoring",
             "judges_total": judges_n, "judges_eff": eff, "judges_assigned_on": assigned_used,
             "submitted_pairs": pairs, "total_pairs": total_pairs,
             "top3": top3, "matrix": mat,

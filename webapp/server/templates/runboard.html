@@ -135,6 +135,12 @@ function render() {
       actions += '<button class="btn small secondary" onclick="act(' + e.id + ',\'checkin\')">一键全部检录</button>';
       actions += '<button class="btn small secondary" onclick="act(' + e.id + ',\'uncheckin-all\')">清空检录</button>';
     }
+    if (e.status === 'scoring' && (e.dances || []).length > 1) {
+      var curD = e.current_dance || '';
+      var nxt = e.dances[(e.dances.indexOf(curD) + 1)] || '';
+      actions += '<span class="tag acc">● 当前舞种 ' + esc(curD || '待开放') + '</span>';
+      if (nxt) actions += '<button class="btn small" onclick="act(' + e.id + ',\'open-dance\',\'' + esc(nxt) + '\')">开下一舞：' + esc(nxt) + ' →</button>';
+    }
     if (e.status === 'scoring') {
       actions += '<button class="btn small secondary" onclick="act(' + e.id + ',\'calc\')">手动计算</button>';
       actions += '<button class="btn small secondary" onclick="if(confirm(\'关闭评分将回到开场前状态，确认？\'))act(' + e.id + ',\'close\')">关闭评分</button>';
@@ -255,7 +261,7 @@ function toggleDetail(id) {
 }
 
 var ACT_BUSY = {};
-var ACT_OK = {open: '已开赛', checkin: '已全部检录', 'uncheckin-all': '已清空检录', publish: '已发布',
+var ACT_OK = {open: '已开赛（首舞已开放）', 'open-dance': '已开放下一舞种', checkin: '已全部检录', 'uncheckin-all': '已清空检录', publish: '已发布',
               unpublish: '已撤回', announce: '已更新播报标记', close: '已关闭评分',
               calc: '已计算', return: '已退回评分'};
 async function act(id, action) {
@@ -279,6 +285,12 @@ async function act(id, action) {
     else if (action === 'announce') { await api('POST', path + 'announce', {announced: 'toggle'}); }
     else if (action === 'close') { await api('POST', path + 'close', {}); }
     else if (action === 'calc') { await api('POST', path + 'calculate', {}); }
+    else if (action === 'open-dance') {
+      var ev4 = DATA.events.filter(function (e) { return e.id === id; })[0];
+      var cur = ev4.current_dance || '';
+      var nxt = ev4.dances[(ev4.dances.indexOf(cur) + 1)] || (ev4.dances[0] || '');
+      await api('POST', path + 'open-dance', {dance: nxt});
+    }
     else if (action === 'return') {
       if (!confirm('退回将清空本场全部评分与结果，确认？')) return;
       await api('POST', path + 'return-scores', {});
