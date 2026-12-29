@@ -321,10 +321,16 @@ def test_sheet_partial_placements_ok_r120(env):
 
 
 def test_three_judges_auto_calculate(env):
-    """三裁判收齐 → 第三笔 PUT 自动计算并落结果；已计算场次拒绝再提交。"""
+    """三裁判收齐 → 第三笔 PUT 自动计算并落结果；已计算场次拒绝再提交。
+    R174y 提交即锁定：先 reset 重开清掉上一用例的缺评记录，再验证收齐链路。"""
     ceid = env["ceid"]["SK-R1"]
     sheet = f"/api/judge/competition-events/{ceid}/dances/ChaCha/sheet"
     full = {"101": 1, "102": 2, "103": 3, "104": 4}
+    assert req("POST", f"/api/competition-events/{ceid}/open",
+               json={"roster": ["101", "102", "103", "104"], "reset": True}, role="admin").status_code == 200
+    # reset 清场会重置检录——按原名单重新全检录
+    assert req("POST", f"/api/competition-events/{ceid}/checkin",
+               json={"numbers": ["101", "102", "103", "104"], "state": True}, role="admin").status_code == 200
     assert req("PUT", sheet, json={"values": full}, role="J1").json()["auto_calculated"] is False
     assert req("PUT", sheet, json={"values": full}, role="J2").json()["auto_calculated"] is False
     r3 = req("PUT", sheet, json={"values": full}, role="J3")

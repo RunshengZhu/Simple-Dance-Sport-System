@@ -1272,9 +1272,18 @@ async def judge_home(request: Request):
                 current_url = "/judge/competition-events/{0}/dances/{1}".format(
                     ev["id"], urllib.parse.quote(ev["current_dance"]))
                 current_label = "{0} · {1}".format(ev["code"], ev["current_dance"])
+    schedule_list = []
+    if comp:
+        for e0 in db.rows(db.get_db().execute(
+                "SELECT code, name, status, run_seq, current_dance FROM events WHERE competition_id=? "
+                "ORDER BY COALESCE(run_seq, 9999), code", (comp["id"],))):
+            schedule_list.append({"code": e0["code"], "name": e0["name"], "status": e0["status"],
+                                  "run_seq": e0["run_seq"] or "",
+                                  "is_current": e0["status"] == "scoring" and (e0["current_dance"] or "") != ""})
     return templates.TemplateResponse(request, "judge_home.html", {
         "request": request, "comp": comp, "judge_code": s["judge_code"],
-        "current_url": current_url, "current_label": current_label, "j_disabled": j_disabled})
+        "current_url": current_url, "current_label": current_label, "j_disabled": j_disabled,
+        "schedule_list": schedule_list})
 
 
 def _judge_sheet_status(event_id, judge_code):
@@ -1364,7 +1373,8 @@ async def judge_sheet_page(request: Request, ceid: int, dance: str):
         c0.commit()
     # R174y 舞种级开场：裁判页跟随主持人推进——待赛回到等待页，非当前舞种重定向当前舞种
     cur_dance = (ev["current_dance"] if "current_dance" in ev.keys() else "") or ""
-    if ev["status"] == "pending":
+    if ev["status"] != "scoring":
+        # R174y 计算完成/发布后裁判页不再显示——统一回等待页
         return RedirectResponse("/judge", status_code=302)
     if ev["status"] == "scoring" and cur_dance and dance != cur_dance:
         return RedirectResponse(
@@ -4274,6 +4284,12 @@ async def api_submit_sheet(ceid: int, dance: str, request: Request = None):
     cur_dance = ev["current_dance"] if "current_dance" in ev.keys() else ""
     if cur_dance and dance != cur_dance:
         raise HTTPException(status_code=400, detail="该舞种未开放评分（当前舞种：{0}）".format(cur_dance))
+    # R174y 提交后锁定：同裁判同舞种已有记录即拒绝重交（冒烟反馈：提交后不应再可更改）
+    already = db.get_db().execute(
+        "SELECT 1 FROM score_records WHERE event_id=? AND judge_code=? AND dance_name=? LIMIT 1",
+        (ceid, s["judge_code"], dance)).fetchone()
+    if already:
+        raise HTTPException(status_code=400, detail="本舞种已提交并锁定，不能重复提交")
     body = await request.json()
     roster_list = set(roster(ceid))
     checked = set(checked_roster(ceid))

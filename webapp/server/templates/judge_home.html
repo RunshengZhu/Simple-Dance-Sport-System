@@ -15,7 +15,39 @@
   <p style="font-size:1.15rem;font-weight:700">等待主持人开场…</p>
   <p class="muted" style="margin:10px 0 0">开场后本页会自动进入打分页面，无需任何操作。</p>
   {% endif %}
+  <p style="margin-top:18px"><button class="btn small secondary" id="jh-schedule-btn">📋 查看赛程</button></p>
 </div>
+<div id="jh-schedule" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:60;display:none;align-items:center;justify-content:center">
+  <div class="card" style="max-width:420px;width:90%;max-height:76vh;overflow:auto;text-align:left">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+      <b>赛程进度</b>
+      <button class="btn small secondary" id="jh-schedule-close">关闭 ✕</button>
+    </div>
+    <table>
+      <tr><th>场</th><th>场次</th><th>状态</th></tr>
+      {% for s0 in schedule_list %}
+      <tr>
+        <td>{{ s0.run_seq or "—" }}</td>
+        <td>{{ s0.name }} <span class="ev-code muted">{{ s0.code }}</span></td>
+        <td>{% if s0.is_current %}<span class="tag acc">● 评分中</span>
+            {% elif s0.status == 'published' %}<span class="tag ok">已发布</span>
+            {% elif s0.status == 'calculated' %}<span class="tag acc">已计算</span>
+            {% elif s0.status == 'scoring' %}<span class="tag warn">评分中</span>
+            {% else %}<span class="tag gray">待赛</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+<script>
+(function () {
+  var b = document.getElementById('jh-schedule-btn'), ov = document.getElementById('jh-schedule');
+  if (!b || !ov) return;
+  b.onclick = function () { ov.style.display = 'flex'; };   /* R174y 内联 display 才能压过 hidden——UA hidden 会被内联 flex 覆盖导致透明遮罩挡全页 */
+  ov.addEventListener('click', function (e) { if (e.target === ov) ov.style.display = 'none'; });
+  document.getElementById('jh-schedule-close').onclick = function () { ov.style.display = 'none'; };
+})();
+</script>
 {% endblock %}
 {% block scripts %}
 var CID = {{ comp.id if comp else 0 }};
