@@ -3501,6 +3501,82 @@ async def api_open(ceid: int, request: Request = None):
     return {"ok": True, "roster": roster_list, "reset_scores": had_scores, "dance": first_dance}
 
 
+def _open_event_core(conn, comp_id: int, ev, actor: str, ip: str, note: str = ""):
+    """R174z 以既有名单开场并开放首舞（open-next / reopen 共用核心）。"""
+    ds = dances_of(ev["id"])
+    first_dance = ds[0] if ds else ""
+    conn.execute("UPDATE events SET status='scoring', current_dance=? WHERE id=?",
+                 (first_dance, ev["id"]))
+    conn.commit()
+    _audit(actor, "event_open", "event:{0}".format(ev["id"]),
+           "{0} 开赛{1}{2}".format(ev["code"], "（" + note + "）" if note else "",
+                                  " · 首舞 " + first_dance if first_dance else ""),
+           ip)
+    sse.bus.publish(comp_id, "competition_event_opened",
+                    {"event_id": ev["id"], "dance": first_dance})
+    if first_dance:
+        sse.bus.publish(comp_id, "dance_opened", {"event_id": ev["id"], "dance": first_dance})
+    return first_dance
+
+
+@app.post("/api/events/{competition_id}/open-next")
+async def api_open_next(competition_id: int, request: Request = None):
+    """R174z 节奏控制·无脑模式：按场序一键开下一场（待赛且名单非空的最早场次；
+    空名单的场次——如待晋级回填的决赛——自动跳过并在返回值中说明）。"""
+    s = require_staff(request, None)
+    if s["role"] not in ("host", "admin"):
+        raise HTTPException(status_code=403, detail="仅主持人或管理员可开赛")
+    comp = _comp_or_404(competition_id)
+    conn = db.get_db()
+    pend = db.rows(conn.execute(
+        "SELECT * FROM events WHERE competition_id=? AND status='pending' "
+        "ORDER BY COALESCE(run_seq, 9999), round, code", (competition_id,)))
+    target, skipped = None, []
+    for ev0 in pend:
+        n = conn.execute("SELECT COUNT(*) c FROM event_competitors WHERE event_id=?",
+                         (ev0["id"],)).fetchone()["c"]
+        if n:
+            target = ev0
+            break
+        skipped.append(ev0["code"])
+    if not target:
+        raise HTTPException(status_code=400,
+                            detail="没有可开场的场次（{0} 场待赛均无上场名单——待晋级回填或未编排）".format(len(pend)) if pend
+                            else "全部场次已开赛")
+    roster_list = [r["competitor_number"] for r in db.rows(conn.execute(
+        "SELECT competitor_number FROM event_competitors WHERE event_id=? ORDER BY id", (target["id"],)))]
+    first_dance = _open_event_core(conn, competition_id, target, _actor_name(s), _client_ip(request),
+                                   note="open-next" + ("；跳过空名单 " + ",".join(skipped) if skipped else ""))
+    return {"ok": True, "opened": {"id": target["id"], "code": target["code"], "name": target["name"],
+                                   "roster": len(roster_list), "dance": first_dance},
+            "skipped": skipped}
+
+
+@app.post("/api/events/{competition_id}/reopen")
+async def api_reopen(competition_id: int, request: Request = None):
+    """R174z 节奏控制·重开模式：清空某场评分/成绩（含已发布撤下）并重新进入评分。
+    破坏性动作——前端两段确认，服务端要求 confirm=true 且总管理员/主持本赛可操作。"""
+    s = require_staff(request, None)
+    if s["role"] not in ("host", "admin"):
+        raise HTTPException(status_code=403, detail="仅主持人或管理员可重开场次")
+    comp = _comp_or_404(competition_id)
+    body = await request.json()
+    ceid = int(body.get("ceid") or 0)
+    if not body.get("confirm"):
+        raise HTTPException(status_code=400, detail="重开需二次确认（confirm=true）")
+    ev = _event_or_404(ceid)
+    if ev["competition_id"] != competition_id:
+        raise HTTPException(status_code=400, detail="场次不属于该赛事")
+    if ev["status"] == "pending":
+        raise HTTPException(status_code=400, detail="场次尚未开赛，无需重开")
+    conn = db.get_db()
+    conn.execute("UPDATE events SET published=0 WHERE id=?", (ceid,))
+    conn.execute("DELETE FROM score_records WHERE event_id=?", (ceid,))
+    conn.execute("DELETE FROM results WHERE event_id=?", (ceid,))
+    first_dance = _open_event_core(conn, competition_id, ev, _actor_name(s), _client_ip(request), note="重开（已清空评分与成绩）")
+    return {"ok": True, "dance": first_dance}
+
+
 @app.post("/api/competition-events/{ceid}/open-dance")
 async def api_open_dance(ceid: int, request: Request = None):
     """R174y 舞种级开场推进：开放指定舞种评分，裁判页据此自动跳转（多舞种场次逐舞开放）。"""

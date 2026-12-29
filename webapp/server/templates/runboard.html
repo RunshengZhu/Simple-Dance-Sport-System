@@ -12,6 +12,8 @@
 <div class="card" id="board-summary">
   <span id="agg" class="muted">加载中…</span>
   <span class="rb-tools">
+    <button class="btn" id="open-next-btn" title="按场序开下一场（自动跳过无名单场次）">▶ 开下一场</button>
+    <span id="next-info" class="muted" style="margin-right:10px"></span>
     <select id="rb-filter-st" class="rb-filter">
       <option value="all">全部状态</option>
       <option value="pending">待赛</option>
@@ -54,6 +56,9 @@ var DEBUG = localStorage.getItem('rb-debug') === '1';
 (function () {
   var btn = document.getElementById('dbg-toggle');
   function paint() {
+  var np = nextPending();
+  var ni = document.getElementById('next-info');
+  if (ni) ni.textContent = np ? '下一场：第' + (np.run_seq || '?') + '场 ' + np.name : '无待开场次';
     btn.classList.toggle('active-dbg', DEBUG);
     btn.textContent = DEBUG ? '🐞 调试：开' : '🐞 调试';
   }
@@ -150,6 +155,7 @@ function render() {
       '<a class="btn small secondary" href="/events/' + CID + '/certs/' + e.id + '" target="_blank">🏅 证书</a>';
     if (e.status === 'calculated') actions += '<button class="btn small" onclick="act(' + e.id + ',\'publish\')">发布</button>';
     if (e.status === 'published') actions += '<button class="btn small secondary" onclick="act(' + e.id + ',\'unpublish\')">撤回</button>';
+    if (e.status !== 'pending') actions += '<button class="btn small danger" title="清空该场评分与成绩并重新进入评分" onclick="reopenEvent(' + e.id + ')">↺ 重开</button>';
     if (e.status === 'published') actions += '<button class="btn small secondary" onclick="act(' + e.id + ',\'announce\')">' + (e.announced ? '取消播报' : '播报') + '</button>';
 
     if (DEBUG && e.status !== 'published') actions += '<button class="btn small warn" onclick="debugGenerate(' + e.id + ')">⚡生成评分</button>';
@@ -264,6 +270,38 @@ var ACT_BUSY = {};
 var ACT_OK = {open: '已开赛（首舞已开放）', 'open-dance': '已开放下一舞种', checkin: '已全部检录', 'uncheckin-all': '已清空检录', publish: '已发布',
               unpublish: '已撤回', announce: '已更新播报标记', close: '已关闭评分',
               calc: '已计算', return: '已退回评分'};
+/* R174z 节奏控制：无脑「开下一场」与任意场「重开（清评分，双确认）」；SSE 事件供音乐联动 */
+function nextPending() {
+  if (!DATA || !DATA.events) return null;   /* 初始 paint 先于 load（DATA 未就绪） */
+  var pend = DATA.events.filter(function (e) { return e.status === 'pending'; })
+    .sort(function (a, b) { return (a.run_seq || 9999) - (b.run_seq || 9999); });
+  return pend.filter(function (e) { return (e.roster || []).length; })[0] || null;
+}
+window.nextPending = nextPending;
+async function openNext() {
+  var nxt = window.nextPending ? nextPending() : null;
+  if (!nxt) { toast('没有可开场的场次（待赛场次均无名单或已全部开赛）', 'err'); return; }
+  if (!confirm('开下一场：第' + (nxt.run_seq || '?') + '场 ' + nxt.name + '？')) return;
+  try {
+    var d = await api('POST', '/api/events/' + CID + '/open-next', {});
+    toast('已开赛：' + d.opened.code + '（首舞 ' + (d.opened.dance || '—') + '）' +
+          (d.skipped && d.skipped.length ? '；跳过空名单 ' + d.skipped.join(',') : ''), 'ok');
+    await load();
+  } catch (e) { toast(e.message, 'err'); }
+}
+async function reopenEvent(id) {
+  var ev = DATA.events.filter(function (e) { return e.id === id; })[0];
+  if (!confirm('重开「' + ev.name + '」将清空该场全部评分与成绩' +
+      (ev.status === 'published' ? '（含已发布成绩，公示端同步撤下）' : '') + '——第一遍确认。')) return;
+  if (!confirm('最终确认：清空并重开「' + ev.name + '」？此操作不可恢复。')) return;
+  try {
+    var d = await api('POST', '/api/events/' + CID + '/reopen', {ceid: id, confirm: true});
+    toast('已重开：' + ev.name + '（首舞 ' + (d.dance || '—') + '）', 'ok');
+    await load();
+  } catch (e) { toast(e.message, 'err'); }
+}
+document.getElementById('open-next-btn').onclick = openNext;   /* R174z 节奏控制 */
+
 async function act(id, action) {
   var path = '/api/competition-events/' + id + '/';
   var key = id + ':' + action;
@@ -391,6 +429,11 @@ async function load() {
   if (seq !== LOAD_SEQ) return;   // R102：并发 load 竞态保护——只应用最新一次
   DATA = d;
   render();
+  try {
+    var np = window.nextPending ? window.nextPending() : null;
+    var ni = document.getElementById('next-info');
+    if (ni) ni.textContent = np ? '下一场：第' + (np.run_seq || '?') + '场 ' + np.name : '无待开场次';
+  } catch (e) {}
 }
 load().catch(function (e) { document.getElementById('board').innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; });
 if (window.CID && !window.__pageOwnSSE) {
