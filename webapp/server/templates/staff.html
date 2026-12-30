@@ -66,7 +66,27 @@
     <span class="muted">{% if ev.project_name %}{{ ev.project_name }} · {% endif %}第{{ ev.round }}轮</span>
     <span class="tag" id="prog-{{ ev.id }}">检录 {{ ev.checked_n }} / {{ ev.total }}</span>
     {% if ev.advancement_count %}{% set adv_n = [ev.advancement_count, ev.roster|length] | min %}<span class="tag ok">晋级 {{ adv_n }}{% if adv_n < ev.advancement_count %}（到场 {{ ev.roster|length }}）{% endif %}</span>{% endif %}
+    {% if ev.status == 'scoring' and ev.dances|length > 1 and role in ('host', 'admin') %}
+    <span class="tag acc" id="cur-dance-{{ ev.id }}">● 当前舞种 {{ ev.current_dance or "—" }}</span>
+    {% endif %}
   </h3>
+  {% if ev.status == 'scoring' and ev.dances|length > 1 and role in ('host', 'admin') %}
+  {# R174y 舞种控场：每个舞种独立开放 + 按顺序的「下一舞」快捷键（后续对接音乐播放） #}
+  <div class="dance-ctl" id="dance-ctl-{{ ev.id }}" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:2px 0 6px">
+    <span class="muted" style="font-size:.85rem">舞种开放：</span>
+    {% for d in ev.dances %}
+    {% if d == ev.current_dance %}
+    <span class="tag acc" data-cur="{{ ev.id }}">{{ d }} ● 评分中</span>
+    {% else %}
+    <button type="button" class="btn small secondary" data-next-dance="{{ ev.id }}" data-dance="{{ d }}">开放 {{ d }}</button>
+    {% endif %}
+    {% endfor %}
+    {% set nxt_i = ev.dances.index(ev.current_dance) + 1 if ev.current_dance in ev.dances else 0 %}
+    {% if nxt_i < ev.dances|length %}
+    <button type="button" class="btn small" data-next-dance="{{ ev.id }}" data-dance="{{ ev.dances[nxt_i] }}" style="margin-left:8px">▶ 按顺序下一舞：{{ ev.dances[nxt_i] }}</button>
+    {% endif %}
+  </div>
+  {% endif %}
   <div class="chip-row">
     {% for r in ev.roster %}
     <button type="button" class="chip {{ 'on' if r.checked else 'off' }}" data-ceid="{{ ev.id }}" data-num="{{ r.number }}"
@@ -76,7 +96,13 @@
   {% if ev.total %}
   <p>
     {% if role in ('host', 'admin') and ev.status == 'pending' %}
-    <button class="btn" data-open="{{ ev.id }}">开赛</button>
+    <button class="btn" data-open="{{ ev.id }}" data-first-dance="{{ ev.dances[0] if ev.dances else '' }}">开赛（首舞：{{ ev.dances[0] if ev.dances else "—" }}）</button>
+    {% endif %}
+    {% if role in ('host', 'admin') and ev.status == 'scoring' and ev.dances|length > 1 %}
+    {% set nxt_i = ev.dances.index(ev.current_dance) + 1 if ev.current_dance in ev.dances else 0 %}
+    {% if nxt_i < ev.dances|length %}
+    <button class="btn" data-next-dance="{{ ev.id }}" data-dance="{{ ev.dances[nxt_i] }}">开放下一舞：{{ ev.dances[nxt_i] }} →</button>
+    {% else %}<span class="muted">全部舞种已开放，待收齐计算</span>{% endif %}
     {% endif %}
     <button class="btn secondary" data-all="{{ ev.id }}" data-state="1">全部检录</button>
     <button class="btn secondary" data-all="{{ ev.id }}" data-state="0">全清</button>
@@ -120,13 +146,13 @@ function loadUIState() {
 document.querySelectorAll('[data-open]').forEach(function (b) {
   b.addEventListener('click', async function () {
     var ceid = b.dataset.open;
-    if (!confirm('开启本场评分？开启后裁判即可提交。')) return;
+    if (!confirm('开启本场评分？开启后裁判即可提交（自动开放首舞：' + (b.dataset.firstDance || '见场次') + '）。')) return;
     var nums = [];
     document.querySelectorAll('.chip[data-ceid="' + ceid + '"]').forEach(function (c) { nums.push(c.dataset.num); });
     b.disabled = true;
     try {
       await api('POST', '/api/competition-events/' + ceid + '/open', {roster: nums, reset: false});
-      toast('已开赛', 'ok');
+      toast('已开赛（首舞已开放，裁判页自动跳转）', 'ok');
       paintOpened(ceid);   /* 就地变为「● 评分中」，视口不动 */
       saveUIState();
     } catch (e) { b.disabled = false; toast(e.message, 'err'); }
@@ -448,6 +474,21 @@ function toggleDone(btn) {
   btn.classList.toggle('secondary', open);
   saveUIState();
 }
+/* R174y 主持/管理员逐舞推进：开放下一舞（裁判页 SSE 自动跳转） */
+document.addEventListener('click', async function (e) {
+  var nb = e.target.closest('[data-next-dance]');
+  if (!nb) return;
+  var ceid = nb.dataset.nextDance, dance = nb.dataset.dance;
+  /* R174y 快节奏控场：不设确认框（开放/切换非破坏性，可随时再点回） */
+  try {
+    await api('POST', '/api/competition-events/' + ceid + '/open-dance', {dance: dance});
+    toast('已开放：' + dance + '（裁判页自动跳转）', 'ok');
+    refreshEvent(ceid);
+    /* 就地更新舞种状态标签与按钮（不等下一次对账） */
+    var tag = document.getElementById('cur-dance-' + ceid);
+    if (tag) tag.textContent = '● 当前舞种 ' + dance;
+  } catch (err) { toast(err.message, 'err'); }
+});
 document.addEventListener('click', function (e) {
   var chip = e.target.closest('.chip');
   if (chip) {
@@ -514,6 +555,7 @@ if (CID) connectSSE('/api/events/' + CID + '/stream', {
   results_published: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); },
   results_unpublished: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); },
   competition_event_opened: function (p) { if (p && p.event_id) paintOpened(p.event_id); },
+  dance_opened: function (p) { if (p && p.event_id) refreshEvent(p.event_id); },
   competition_event_closed: function (p) { if (p && p.event_id) refreshDoneItem(p.event_id); },
   /* 重连快照：离线期间错过的一次性事件用全量对账补齐（静默） */
   state_sync: function () { reconcileAll(); }

@@ -4624,6 +4624,8 @@ def _staff_event_item(conn, comp, ev, _pn=None, round_keys=None):
             "project": ev["project_code"], "project_name": _proj_label(ev["project_code"]),
             "round": ev["round"], "status": ev["status"],
             "scoring_type": ev["scoring_type"] if "scoring_type" in ev.keys() else "",
+            "dances": dances_of(ev["id"]),
+            "current_dance": (ev["current_dance"] if "current_dance" in ev.keys() else "") or "",
             "is_mark": scoring_kind(ev) == "mark",
             "announced": bool(ev["announced"]),
             "run_seq": ev["run_seq"] if "run_seq" in ev.keys() else None,
@@ -4666,7 +4668,7 @@ async def staff_page(request: Request):
         round_keys = {(r["project_code"], r["round"]) for r in db.rows(conn.execute(
             "SELECT DISTINCT project_code, round FROM events WHERE competition_id=?", (comp["id"],)))}
         events = db.rows(conn.execute(
-            "SELECT id,code,name,project_code,round,status,announced,advancement_count,run_seq,scoring_type FROM events "
+            "SELECT id,code,name,project_code,round,status,announced,advancement_count,run_seq,scoring_type,current_dance FROM events "
             "WHERE competition_id=? ORDER BY COALESCE(run_seq, 9999), round, project_code, code",
             (comp["id"],)))
         for ev in events:
