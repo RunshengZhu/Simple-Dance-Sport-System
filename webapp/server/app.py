@@ -2419,6 +2419,19 @@ async def api_music_stream(competition_id: int, track_id: int, request: Request 
     return Response(content=open(fpath, "rb").read(), media_type=mime, headers={"Accept-Ranges": "bytes"})
 
 
+@app.get("/api/events/{competition_id}/music/current")
+async def api_music_current(competition_id: int, request: Request = None):
+    """R174y 当前评分舞种查询（player 页 SSE 兜底轮询用）。"""
+    require_staff(request, competition_id)
+    comp = _comp_or_404(competition_id)
+    ev = db.rowdict(db.get_db().execute(
+        "SELECT id, current_dance FROM events WHERE competition_id=? AND status='scoring' AND current_dance!='' "
+        "ORDER BY COALESCE(run_seq, 9999), code LIMIT 1", (competition_id,)).fetchone())
+    if ev and (ev["current_dance"] or "") in dances_of(ev["id"]):
+        return {"event_id": ev["id"], "dance": ev["current_dance"]}
+    return {"event_id": 0, "dance": ""}
+
+
 @app.post("/api/events/{competition_id}/music/scan")
 async def api_music_scan(competition_id: int, request: Request = None):
     """R174z 重新扫描曲库目录入库（管理员/播放员；幂等）。"""

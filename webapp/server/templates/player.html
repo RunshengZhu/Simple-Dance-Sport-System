@@ -30,8 +30,8 @@
   {# ── 正在播放（左/上） ── #}
   <div class="card" id="now-card">
     <p class="muted" style="margin:0 0 2px">当前评分舞种</p>
-    <p id="now-dance" class="pl-dance">等待主持人开舞…</p>
-    <p id="now-track" class="muted" style="margin:0 0 12px;min-height:1.2em">—</p>
+    <p id="now-dance" class="pl-dance">{{ now_dance or "等待主持人开舞…" }}</p>
+    <p id="now-track" class="muted" style="margin:0 0 12px;min-height:1.2em">{{ "—" if not now_dance else "" }}</p>
 
     <input type="range" id="seek" class="pl-seek" min="0" max="100" value="0" step="0.1">
     <div style="display:flex;justify-content:space-between;font-size:.8rem" class="muted">
@@ -138,6 +138,11 @@ function fadeTo(target, ms, done) {
 }
 
 /* ── 播放队列与控制 ── */
+var sel = document.getElementById('dur-sel');
+  if (!sel) return 90;
+  if (sel.value === '-1') return parseInt((document.getElementById('dur-custom') || {}).value, 10) || 0;
+  return parseInt(sel.value, 10) || 0;
+}
 var queue = [], qIdx = 0, autoMode = true, fading = false;
 function fmt(s) { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
 function streamUrl(id) { return '/api/events/' + CID + '/music/stream/' + id; }
@@ -189,6 +194,12 @@ function updatePp() {
 }
 
 /* 进度条 + 单曲时长限制（到点渐弱 → 队列下一首） */
+function effLimit() {
+  var sel = document.getElementById('dur-sel');
+  if (!sel) return 90;
+  if (sel.value === '-1') return parseInt((document.getElementById('dur-custom') || {}).value, 10) || 0;
+  return parseInt(sel.value, 10) || 0;
+}
 audio.addEventListener('timeupdate', function () {
   var t = audio.currentTime, d = audio.duration || 0;
   var lim = effLimit();
@@ -258,7 +269,8 @@ function playTrackById(id) {
   if (!hit) return;
   FOLLOW = false;
   var af = $('auto-follow'); if (af) af.checked = false;
-  setQueue([id], 0);
+  var hit2 = allTracks().filter(function (x) { return x.id === id; })[0];
+  setQueue([hit2 || {id: id, name: '曲目 ' + id}], 0);   /* R174x 传对象（setQueue 按 t.id 映射） */
   if (!soundOn) setSound(true);   /* 手动点播时顺手启用声音 */
   refreshName();
 }
@@ -293,4 +305,13 @@ connectSSE('/api/events/' + CID + '/stream', {
   competition_event_closed: function () { fadeTo(0, 600, function () { audio.pause(); }); },
   score_returned: function () { audio.pause(); }
 }, function () {}, 9000);
+
+/* R174y SSE 兜底：低频轮询当前评分舞种（SSE 事件丢失时仍能自动跳转） */
+setInterval(async function () {
+  if (!CID || document.hidden) return;
+  try {
+    var d = await api('GET', '/api/events/' + CID + '/music/current');
+    if (d && d.dance && d.dance !== $('now-dance').textContent) applyNow(d.event_id, d.dance);
+  } catch (e) {}
+}, 6000);
 {% endblock %}
