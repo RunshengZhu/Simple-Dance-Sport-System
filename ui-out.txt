@@ -1,0 +1,224 @@
+F..FFFFF.F.......F..FF                                                   [100%]
+=================================== FAILURES ===================================
+____________________________ test_admin_setup_flow _____________________________
+tests-ui/test_admin_setup.py:62: in test_admin_setup_flow
+    page.click("#go-competitors")
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/sync_api/_generated.py:10783: in click
+    self._sync(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_page.py:878: in click
+    return await self._main_frame._click(**locals_to_params(locals()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_frame.py:569: in _click
+    await self._channel.send("click", self._timeout, locals_to_params(locals()))
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:69: in send
+    return await self._connection.wrap_api_call(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:559: in wrap_api_call
+    raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+E   playwright._impl._errors.TimeoutError: Page.click: Timeout 30000ms exceeded.
+E   Call log:
+E     - waiting for locator("#go-competitors")
+E       - locator resolved to <button class="btn" id="go-competitors">上传导入（覆盖更新）</button>
+E     - attempting click action
+E       2 × waiting for element to be visible, enabled and stable
+E         - element is not visible
+E       - retrying click action
+E       - waiting 20ms
+E       2 × waiting for element to be visible, enabled and stable
+E         - element is not visible
+E       - retrying click action
+E         - waiting 100ms
+E       58 × waiting for element to be visible, enabled and stable
+E          - element is not visible
+E        - retrying click action
+E          - waiting 500ms
+_______________________ test_ai_chat_api_requires_admin ________________________
+tests-ui/test_ai_sidebar.py:43: in test_ai_chat_api_requires_admin
+    assert st in (401, 405), "匿名不得访问 AI 端点: %s" % st
+E   AssertionError: 匿名不得访问 AI 端点: 404
+E   assert 404 in (401, 405)
+_______________________ test_workbench_filter_and_banner _______________________
+tests-ui/test_judge_flow.py:39: in test_workbench_filter_and_banner
+    active = page.get_attribute("#jh-seg .seg-btn.seg-on", "data-f")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/sync_api/_generated.py:11738: in get_attribute
+    self._sync(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_page.py:1017: in get_attribute
+    return await self._main_frame.get_attribute(**locals_to_params(locals()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_frame.py:731: in get_attribute
+    return await self._channel.send(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:69: in send
+    return await self._connection.wrap_api_call(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:559: in wrap_api_call
+    raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+E   playwright._impl._errors.TimeoutError: Page.get_attribute: Timeout 30000ms exceeded.
+E   Call log:
+E     - waiting for locator("#jh-seg .seg-btn.seg-on")
+_______________________ test_mark_sheet_pick_and_submit ________________________
+tests-ui/test_judge_flow.py:79: in test_mark_sheet_pick_and_submit
+    assert "已提交" in page.text_content("#submit"), "提交键应翻转为已提交态"
+E   AssertionError: 提交键应翻转为已提交态
+E   assert '已提交' in '提交「平四」Mark（当前舞种）'
+E    +  where '提交「平四」Mark（当前舞种）' = text_content('#submit')
+E    +    where text_content = <Page url='http://127.0.0.1:43243/judge/competition-events/8/dances/%E5%B9%B3%E5%9B%9B'>.text_content
+________________________ test_skating_sheet_direct_mode ________________________
+tests-ui/test_judge_flow.py:111: in test_skating_sheet_direct_mode
+    assert d.get("status") == "calculated", "顺位法三裁收齐应自动算分"
+E   AssertionError: 顺位法三裁收齐应自动算分
+E   assert 'scoring' == 'calculated'
+E     
+E     - calculated
+E     + scoring
+____________________________ test_score_sheet_input ____________________________
+tests-ui/test_judge_flow.py:124: in test_score_sheet_input
+    page.fill('input.val[data-num="%s"]' % num, val)
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/sync_api/_generated.py:10998: in fill
+    self._sync(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_page.py:917: in fill
+    return await self._main_frame.fill(**locals_to_params(locals()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_frame.py:610: in fill
+    await self._fill(**locals_to_params(locals()))
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_frame.py:622: in _fill
+    await self._channel.send("fill", self._timeout, locals_to_params(locals()))
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:69: in send
+    return await self._connection.wrap_api_call(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:559: in wrap_api_call
+    raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+E   playwright._impl._errors.TimeoutError: Page.fill: Timeout 30000ms exceeded.
+E   Call log:
+E     - waiting for locator("input.val[data-num=\"301\"]")
+E       - locator resolved to <input min="0" max="10" value="" disabled step="0.5" class="val" type="number" data-num="301" inputmode="decimal" placeholder="0.0~10.0"/>
+E       - fill("9.5")
+E     - attempting fill action
+E       2 × waiting for element to be visible, enabled and editable
+E         - element is not enabled
+E       - retrying fill action
+E       - waiting 20ms
+E       2 × waiting for element to be visible, enabled and editable
+E         - element is not enabled
+E       - retrying fill action
+E         - waiting 100ms
+E       60 × waiting for element to be visible, enabled and editable
+E          - element is not enabled
+E        - retrying fill action
+E          - waiting 500ms
+________________________ test_judge_sheet_first_screen _________________________
+tests-ui/test_phone_layout.py:55: in test_judge_sheet_first_screen
+    assert top < 400, "手机评分页首屏应可见打分格（起点 <400px），实际 %.0f" % top
+E   AssertionError: 手机评分页首屏应可见打分格（起点 <400px），实际 412
+E   assert 412 < 400
+______________________ test_staff_toolbar_axis_and_counts ______________________
+tests-ui/test_staff_flow.py:24: in test_staff_toolbar_axis_and_counts
+    active = page.get_attribute(".status-filter .sf-btn.active", "data-f")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/sync_api/_generated.py:11738: in get_attribute
+    self._sync(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_page.py:1017: in get_attribute
+    return await self._main_frame.get_attribute(**locals_to_params(locals()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_frame.py:731: in get_attribute
+    return await self._channel.send(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:69: in send
+    return await self._connection.wrap_api_call(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:559: in wrap_api_call
+    raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+E   playwright._impl._errors.TimeoutError: Page.get_attribute: Timeout 30000ms exceeded.
+E   Call log:
+E     - waiting for locator(".status-filter .sf-btn.active")
+______________________ test_host_open_and_publish_inplace ______________________
+tests-ui/test_staff_flow.py:109: in test_host_open_and_publish_inplace
+    page.click('.status-filter .sf-btn[data-f="all"]')
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/sync_api/_generated.py:10783: in click
+    self._sync(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_page.py:878: in click
+    return await self._main_frame._click(**locals_to_params(locals()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_frame.py:569: in _click
+    await self._channel.send("click", self._timeout, locals_to_params(locals()))
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:69: in send
+    return await self._connection.wrap_api_call(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:559: in wrap_api_call
+    raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+E   playwright._impl._errors.TimeoutError: Page.click: Timeout 30000ms exceeded.
+E   Call log:
+E     - waiting for locator(".status-filter .sf-btn[data-f=\"all\"]")
+__________________ test_index_drawer_reaches_hidden_done_card __________________
+tests-ui/test_staff_flow.py:170: in test_index_drawer_reaches_hidden_done_card
+    assert page.get_attribute(".status-filter .sf-btn.active", "data-f") == "need"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/sync_api/_generated.py:11738: in get_attribute
+    self._sync(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_page.py:1017: in get_attribute
+    return await self._main_frame.get_attribute(**locals_to_params(locals()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_frame.py:731: in get_attribute
+    return await self._channel.send(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:69: in send
+    return await self._connection.wrap_api_call(
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/playwright/_impl/_connection.py:559: in wrap_api_call
+    raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+E   playwright._impl._errors.TimeoutError: Page.get_attribute: Timeout 30000ms exceeded.
+E   Call log:
+E     - waiting for locator(".status-filter .sf-btn.active")
+=========================== short test summary info ============================
+FAILED tests-ui/test_admin_setup.py::test_admin_setup_flow - playwright._impl._errors.TimeoutError: Page.click: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator("#go-competitors")
+    - locator resolved to <button class="btn" id="go-competitors">上传导入（覆盖更新）</button>
+  - attempting click action
+    2 × waiting for element to be visible, enabled and stable
+      - element is not visible
+    - retrying click action
+    - waiting 20ms
+    2 × waiting for element to be visible, enabled and stable
+      - element is not visible
+    - retrying click action
+      - waiting 100ms
+    58 × waiting for element to be visible, enabled and stable
+       - element is not visible
+     - retrying click action
+       - waiting 500ms
+FAILED tests-ui/test_ai_sidebar.py::test_ai_chat_api_requires_admin - AssertionError: 匿名不得访问 AI 端点: 404
+assert 404 in (401, 405)
+FAILED tests-ui/test_judge_flow.py::test_workbench_filter_and_banner - playwright._impl._errors.TimeoutError: Page.get_attribute: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator("#jh-seg .seg-btn.seg-on")
+FAILED tests-ui/test_judge_flow.py::test_mark_sheet_pick_and_submit - AssertionError: 提交键应翻转为已提交态
+assert '已提交' in '提交「平四」Mark（当前舞种）'
+ +  where '提交「平四」Mark（当前舞种）' = text_content('#submit')
+ +    where text_content = <Page url='http://127.0.0.1:43243/judge/competition-events/8/dances/%E5%B9%B3%E5%9B%9B'>.text_content
+FAILED tests-ui/test_judge_flow.py::test_skating_sheet_direct_mode - AssertionError: 顺位法三裁收齐应自动算分
+assert 'scoring' == 'calculated'
+  
+  - calculated
+  + scoring
+FAILED tests-ui/test_judge_flow.py::test_score_sheet_input - playwright._impl._errors.TimeoutError: Page.fill: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator("input.val[data-num=\"301\"]")
+    - locator resolved to <input min="0" max="10" value="" disabled step="0.5" class="val" type="number" data-num="301" inputmode="decimal" placeholder="0.0~10.0"/>
+    - fill("9.5")
+  - attempting fill action
+    2 × waiting for element to be visible, enabled and editable
+      - element is not enabled
+    - retrying fill action
+    - waiting 20ms
+    2 × waiting for element to be visible, enabled and editable
+      - element is not enabled
+    - retrying fill action
+      - waiting 100ms
+    60 × waiting for element to be visible, enabled and editable
+       - element is not enabled
+     - retrying fill action
+       - waiting 500ms
+FAILED tests-ui/test_phone_layout.py::test_judge_sheet_first_screen - AssertionError: 手机评分页首屏应可见打分格（起点 <400px），实际 412
+assert 412 < 400
+FAILED tests-ui/test_staff_flow.py::test_staff_toolbar_axis_and_counts - playwright._impl._errors.TimeoutError: Page.get_attribute: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator(".status-filter .sf-btn.active")
+FAILED tests-ui/test_staff_flow.py::test_host_open_and_publish_inplace - playwright._impl._errors.TimeoutError: Page.click: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator(".status-filter .sf-btn[data-f=\"all\"]")
+FAILED tests-ui/test_staff_flow.py::test_index_drawer_reaches_hidden_done_card - playwright._impl._errors.TimeoutError: Page.get_attribute: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator(".status-filter .sf-btn.active")
