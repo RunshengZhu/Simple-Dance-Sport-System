@@ -3,77 +3,99 @@
 {% block bodyclass %}{% endblock %}
 {% block nav %}<span>{{ who }}</span><a href="/competitions">公开赛事</a><a href="#" onclick="api('POST','/api/logout').then(()=>location='{% if comp %}/competitions/{{ comp.id }}/login?role=player{% else %}/competitions{% endif %}')">退出</a>{% endblock %}
 {% block content %}
-<h1>音乐播放台{% if comp %} · {{ comp.name }}{% endif %}</h1>
+<style>
+  /* R174z 播放台专属样式：移动单列 / 平板横屏双栏 */
+  .pl-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+  @media (min-width: 900px) and (orientation: landscape) {
+    .pl-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; }
+  }
+  .pl-btn { min-height: 46px; min-width: 52px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .pl-ctl { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; margin: 10px 0 2px; }
+  .pl-seek { width: 100%; cursor: pointer; }
+  .pl-row { display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; margin-top: 8px; }
+  .pl-dance { font-size: 1.7rem; font-weight: 800; margin: 0 0 2px; }
+  @media (max-width: 480px) {
+    .pl-dance { font-size: 1.35rem; }
+    .pl-btn { min-height: 44px; min-width: 46px; }
+  }
+  .pl-sound.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+  #jh-lib details { margin: 0 0 8px; padding: 8px 12px; }
+  #jh-lib summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; }
+  #jh-lib .tr-row { display: flex; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px dashed var(--line); }
+  #jh-lib .tr-row:first-of-type { border-top: none; }
+  #jh-lib .tr-no { width: 22px; text-align: right; color: var(--hint); }
+  #jh-lib .tr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+<div class="pl-grid">
+  {# ── 正在播放（左/上） ── #}
+  <div class="card" id="now-card">
+    <p class="muted" style="margin:0 0 2px">当前评分舞种</p>
+    <p id="now-dance" class="pl-dance">等待主持人开舞…</p>
+    <p id="now-track" class="muted" style="margin:0 0 12px;min-height:1.2em">—</p>
 
-{# ── 正在播放 ── #}
-<div class="card" id="now-card">
-  <p class="muted" style="margin:0 0 2px">当前评分舞种</p>
-  <p id="now-dance" style="font-size:1.7rem;font-weight:800;margin:0 0 2px">等待主持人开舞…</p>
-  <p id="now-track" class="muted" style="margin:0 0 10px;min-height:1.2em">—</p>
+    <input type="range" id="seek" class="pl-seek" min="0" max="100" value="0" step="0.1">
+    <div style="display:flex;justify-content:space-between;font-size:.8rem" class="muted">
+      <span id="t-cur">0:00</span><span id="t-limit"></span><span id="t-total">0:00</span>
+    </div>
 
-  <input type="range" id="seek" min="0" max="100" value="0" step="0.1" style="width:100%;cursor:pointer">
-  <div style="display:flex;justify-content:space-between;font-size:.8rem" class="muted">
-    <span id="t-cur">0:00</span><span id="t-limit"></span><span id="t-total">0:00</span>
+    <div class="pl-ctl">
+      <button class="btn secondary pl-btn" id="prev-btn" title="上一首">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="2" width="2.4" height="12"/><polygon points="15,2 5.5,8 15,14"/></svg>
+      </button>
+      <button class="btn pl-btn" id="pp-btn" title="播放/暂停">
+        <svg id="ic-play" width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><polygon points="2,1 15,8 2,15"/></svg>
+        <svg id="ic-pause" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" style="display:none"><rect x="2" y="1" width="4.5" height="14"/><rect x="9.5" y="1" width="4.5" height="14"/></svg>
+      </button>
+      <button class="btn secondary pl-btn" id="next-btn" title="下一首">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><polygon points="1,2 10.5,8 1,14"/><rect x="12.6" y="2" width="2.4" height="12"/></svg>
+      </button>
+      <button class="btn danger pl-btn" id="stop-btn" title="停止">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2" width="12" height="12"/></svg>
+      </button>
+    </div>
+    <div class="pl-row">
+      <span style="display:flex;align-items:center;gap:6px" title="音量">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><polygon points="2,5 5,5 9,1 9,15 5,11 2,11"/><path d="M11.5 4.5 q2 3.5 0 7" stroke="currentColor" fill="none" stroke-width="1.4"/></svg>
+        <input type="range" id="vol" min="0" max="100" value="100" style="width:100px">
+      </span>
+      <span style="display:flex;align-items:center;gap:6px">⏱ 单曲时长
+        <select id="dur-sel">
+          <option value="0">不限</option>
+          <option value="60">1:00</option>
+          <option value="90" selected>1:30</option>
+          <option value="120">2:00</option>
+          <option value="150">2:30</option>
+          <option value="-1">自定义</option>
+        </select>
+        <input type="number" id="dur-custom" min="10" max="600" style="width:70px;display:none"> 秒
+      </span>
+    </div>
   </div>
 
-  <div style="display:flex;gap:8px;align-items:center;justify-content:center;margin:10px 0 4px;flex-wrap:wrap">
-    <button class="btn secondary" id="prev-btn" title="上一首" style="min-width:48px">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:middle"><rect x="1" y="2" width="2.4" height="12"/><polygon points="15,2 5.5,8 15,14"/></svg>
-    </button>
-    <button class="btn big" id="pp-btn" title="播放/暂停" style="min-width:64px">
-      <svg id="ic-play" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:middle"><polygon points="2,1 15,8 2,15"/></svg>
-      <svg id="ic-pause" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:middle;display:none"><rect x="2" y="1" width="4.5" height="14"/><rect x="9.5" y="1" width="4.5" height="14"/></svg>
-    </button>
-    <button class="btn secondary" id="next-btn" title="下一首" style="min-width:48px">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:middle"><polygon points="1,2 10.5,8 1,14"/><rect x="12.6" y="2" width="2.4" height="12"/></svg>
-    </button>
-    <button class="btn danger" id="stop-btn" title="停止" style="min-width:48px">
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:middle"><rect x="2" y="2" width="12" height="12"/></svg>
-    </button>
-    <span style="display:flex;align-items:center;gap:4px;margin-left:8px" title="音量">
-      <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:middle"><polygon points="2,5 5,5 9,1 9,15 5,11 2,11"/><path d="M11.5 4.5 q2 3.5 0 7" stroke="currentColor" fill="none" stroke-width="1.4"/></svg>
-      <input type="range" id="vol" min="0" max="100" value="100" style="width:90px">
-    </span>
-  </div>
-
-  <div style="display:flex;gap:14px;align-items:center;justify-content:center;margin-top:8px;flex-wrap:wrap">
-    <span style="display:flex;align-items:center;gap:6px">⏱ 单曲时长
-      <select id="dur-sel">
-        <option value="0">不限</option>
-        <option value="60">1:00</option>
-        <option value="90" selected>1:30</option>
-        <option value="120">2:00</option>
-        <option value="150">2:30</option>
-        <option value="-1">自定义</option>
-      </select>
-      <input type="number" id="dur-custom" min="10" max="600" style="width:70px;display:none"> 秒
-    </span>
-    <span style="display:flex;align-items:center;gap:6px">音量与时长即时生效</span>
+  {# ── 声音与跟随（右/下） ── #}
+  <div class="card">
+    <p style="margin:0 0 10px">
+      <button class="btn pl-sound" id="sound-btn">声音关闭（点此启用）</button>
+    </p>
+    <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px">
+      <input type="checkbox" id="auto-follow" checked> 自动跟随主持人开舞
+    </label>
+    <p class="muted" style="margin:0 0 8px">
+      启用声音后：主持人开放舞种 → 自动播放该舞种曲目，单曲到时长自动淡出换下一首循环；
+      播放/暂停/停止均带渐弱。关闭声音不影响跟随，重新开启即恢复出声。
+    </p>
+    <p style="margin:0">
+      <button class="btn small secondary" id="rescan-btn">重新扫描曲库目录</button>
+      <span id="scan-msg" class="muted" style="margin-left:8px"></span>
+    </p>
   </div>
 </div>
 
-{# ── 跟随与状态 ── #}
-<div class="card">
-  <p style="margin:0 0 6px">
-    <button class="btn" id="arm-btn">启用声音（进入后点一次）</button>
-    <span class="tag" id="arm-state">未启用</span>
-    <label style="margin-left:14px"><input type="checkbox" id="auto-follow" checked> 自动跟随主持人开舞</label>
-  </p>
-  <p class="muted" style="margin:0">
-    启用后：主持人开放舞种 → 自动播放该舞种曲目，单曲到时长自动淡出换下一首循环，直到主持人开放下一舞种。
-    勾掉「自动跟随」即进入纯手动模式（颁奖等场景）。
-  </p>
-</div>
-
-{# ── 曲库（自动折叠） ── #}
+{# ── 曲库（默认折叠） ── #}
 <div class="card">
   <b>曲库</b>
-  <p class="muted" style="margin:4px 0 8px">
-    <button class="btn small secondary" id="rescan-btn">重新扫描曲库目录</button>
-    <span id="scan-msg" class="muted"></span>
-    <span class="muted" style="margin-left:10px">列表默认折叠——点开舞种后可单曲点播（颁奖/临时音乐）。</span>
-  </p>
-  <div id="lib">加载中…</div>
+  <span class="muted" style="margin-left:10px">按舞种折叠——点开舞种可单曲点播（颁奖/临时音乐）。</span>
+  <div id="jh-lib">加载中…</div>
 </div>
 <audio id="audio" preload="auto"></audio>
 {% endblock %}
@@ -83,89 +105,90 @@ var MANIFEST = {};
 var FOLLOW = true;
 var audio = document.getElementById('audio');
 var $ = function (id) { return document.getElementById(id); };
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+  return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
 
-/* ── 时长配置（localStorage 持久） ── */
-var LIMIT = 90;   // 秒；0 = 不限
-try {
-  var saved = localStorage.getItem('player-dur:' + CID);
-  if (saved !== null) {
-    LIMIT = parseInt(saved, 10) || 0;
-    $('dur-sel').value = (LIMIT === 60 || LIMIT === 90 || LIMIT === 120 || LIMIT === 150) ? String(LIMIT) : '-1';
-    if ($('dur-sel').value === '-1') $('dur-custom').value = LIMIT;
+/* ── 声音总开关（常驻按钮：初始=关闭，点一下启用；再次点击=静音输出） ── */
+var soundOn = false;
+var soundBtn = $('sound-btn');
+function setSound(on) {
+  soundOn = on;
+  audio.muted = !on;
+  soundBtn.className = 'btn pl-btn pl-sound' + (on ? ' on' : '');
+  soundBtn.textContent = on ? '声音已开启（点此关闭）' : '声音已关闭（点此启用）';
+  if (on) {
+    audio.play().catch(function () {});   /* 首次手势满足自动播放策略；后续 dance_opened 自动出声 */
   }
-} catch (e) {}
-function effLimit() {
-  var v = LIMIT;
-  if ($('dur-sel').value === '-1') v = parseInt($('dur-custom').value, 10) || 0;
-  return v;
 }
-$('dur-sel').addEventListener('change', function () {
-  $('dur-custom').style.display = this.value === '-1' ? '' : 'none';
-  LIMIT = this.value === '-1' ? (parseInt($('dur-custom').value, 10) || 0) : parseInt(this.value, 10);
-  try { localStorage.setItem('player-dur:' + CID, String(LIMIT)); } catch (e) {}
-});
-$('dur-custom').addEventListener('change', function () {
-  LIMIT = parseInt(this.value, 10) || 0;
-  try { localStorage.setItem('player-dur:' + CID, String(LIMIT)); } catch (e) {}
-});
+soundBtn.onclick = function () { setSound(!soundOn); };
+
+/* ── 渐弱引擎：暂停/停止/限时切曲统一走音量渐弱 ── */
+var baseVol = 1, fadeK = 1, fadeTimer = null;
+function applyVol() { audio.volume = Math.max(0, Math.min(1, baseVol * fadeK)); }
+$('vol').addEventListener('input', function () { baseVol = this.value / 100; applyVol(); });
+function fadeTo(target, ms, done) {
+  if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
+  var from = fadeK, t0 = Date.now();
+  fadeTimer = setInterval(function () {
+    var k = Math.min(1, (Date.now() - t0) / ms);
+    fadeK = from + (target - from) * k;
+    applyVol();
+    if (k >= 1) { clearInterval(fadeTimer); fadeTimer = null; if (done) done(); }
+  }, 60);
+}
 
 /* ── 播放队列与控制 ── */
-var queue = [], qIdx = 0, autoMode = true;
+var queue = [], qIdx = 0, autoMode = true, fading = false;
 function fmt(s) { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
 function streamUrl(id) { return '/api/events/' + CID + '/music/stream/' + id; }
-function trackLabel(t) { return (t || {}).name ? String(t.name).replace(/\.mp3$|\.MP3$|\.flac$/i, '') : ''; }
-function setQueue(tracks, startIdx, label) {
+function trackLabel(t) { return (t || {}).name ? String(t.name).replace(/\.(mp3|MP3|flac)$/i, '') : ''; }
+var allTracks = function () {
+  var all = [];
+  Object.keys(MANIFEST).forEach(function (d) { (MANIFEST[d] || []).forEach(function (x) { all.push(x); }); });
+  return all;
+};
+function setQueue(tracks, startIdx) {
   queue = tracks.map(function (t) { return t.id; });
   qIdx = startIdx || 0;
-  playCur(label);
+  playCur();
 }
-function playCur(label) {
+function refreshName() {
+  var hit = allTracks().filter(function (x) { return x.id === queue[qIdx]; })[0];
+  $('now-track').textContent = hit ? trackLabel(hit) : '—';
+}
+function playCur() {
   if (!queue.length) { audio.pause(); return; }
+  fadeK = 1;
   audio.src = streamUrl(queue[qIdx]);
-  audio.play().catch(function () {});
-  var t = trackLabel((MANIFEST[Object.keys(MANIFEST).find(function (d) {
-    return (MANIFEST[d] || []).some(function (x) { return x.id === queue[qIdx]; });
-  })] || []).find ? null : null);
-  if (label) $('now-track').textContent = label;
-  refreshTrackName();
+  if (soundOn) audio.play().catch(function () {});
+  refreshName();
   updatePp();
-}
-function refreshTrackName() {
-  var all = [];
-  Object.keys(MANIFEST).forEach(function (d) { (MANIFEST[d] || []).forEach(function (x) { all.push(x); }); });
-  var id = queue[qIdx];
-  var hit = all.filter(function (x) { return x.id === id; })[0];
-  if (hit) $('now-track').textContent = trackLabel(hit);
-}
-function curTrackObj() {
-  var all = [];
-  Object.keys(MANIFEST).forEach(function (d) { (MANIFEST[d] || []).forEach(function (x) { all.push(x); }); });
-  return all.filter(function (x) { return x.id === queue[qIdx]; })[0] || null;
 }
 function step(dir) {
   if (!queue.length) return;
   qIdx = (qIdx + dir + queue.length) % queue.length;
   playCur();
 }
-$('prev-btn').onclick = function () { step(-1); };
-$('next-btn').onclick = function () { step(1); };
+function fadePause() { fadeTo(0, 900, function () { audio.pause(); setTimeout(function () { fadeK = 1; applyVol(); }, 150); }); }
 $('pp-btn').onclick = function () {
-  if (audio.paused) audio.play().catch(function () {}); else audio.pause();
-  updatePp();
+  if (audio.paused) { applyVol(); audio.play().catch(function () {}); }
+  else fadePause();
 };
-$('stop-btn').onclick = function () { audio.pause(); audio.currentTime = 0; updatePp(); };
-$('vol').addEventListener('input', function () { audio.volume = this.value / 100; });
-audio.volume = 1;
+$('next-btn').onclick = function () { step(1); };
+$('prev-btn').onclick = function () { step(-1); };
+$('stop-btn').onclick = function () {
+  fadeTo(0, 900, function () { audio.pause(); audio.currentTime = 0; setTimeout(function () { fadeK = 1; applyVol(); }, 150); });
+};
+$('seek').addEventListener('input', function () { audio.currentTime = parseFloat(this.value); });
 audio.addEventListener('play', updatePp);
 audio.addEventListener('pause', updatePp);
 function updatePp() {
   var playing = !audio.paused;
-  var ip = document.getElementById('ic-play'), pa = document.getElementById('ic-pause');
-  if (ip && pa) { ip.style.display = playing ? 'none' : ''; pa.style.display = playing ? '' : 'none'; }
+  $('ic-play').style.display = playing ? 'none' : '';
+  $('ic-pause').style.display = playing ? '' : 'none';
 }
 
-/* 进度条 + 单曲时长限制（到点淡出 → 队列下一首） */
-var fading = false;
+/* 进度条 + 单曲时长限制（到点渐弱 → 队列下一首） */
 audio.addEventListener('timeupdate', function () {
   var t = audio.currentTime, d = audio.duration || 0;
   var lim = effLimit();
@@ -175,44 +198,33 @@ audio.addEventListener('timeupdate', function () {
   $('t-cur').textContent = fmt(t);
   $('t-total').textContent = fmt(shownTotal);
   $('t-limit').textContent = lim ? '（限时 ' + fmt(lim) + '）' : '';
-  if (lim && !fading) {
-    var remain = lim - t;
-    if (remain <= 3 && remain > 0) audio.volume = Math.max(0.05, remain / 3);
-    if (t >= lim) {
-      fading = true;
-      var wasAuto = FOLLOW;
+  if (lim && !fading && t >= Math.max(0, lim - 1.2)) {
+    fading = true;
+    fadeTo(0, 1100, function () {
+      fading = false;
+      fadeK = 1; applyVol();
       step(1);
-      audio.volume = 1;
-      setTimeout(function () { fading = false; }, 300);
-      if (!wasAuto) audio.pause();
-    }
-  } else if (lim) { audio.volume = $('vol').value / 100; }
+    });
+  }
 });
-$('seek').addEventListener('input', function () { audio.currentTime = parseFloat(this.value); });
 audio.addEventListener('ended', function () {
   if (queue.length > 1) step(1);
-  else { audio.currentTime = 0; audio.play().catch(function () {}); }
+  else { audio.currentTime = 0; if (soundOn) audio.play().catch(function () {}); }
 });
 
 /* ── 跟随模式与当前舞种 ── */
+function playDance(dance) {
+  var list = MANIFEST[dance] || [];
+  if (!list.length) { $('now-track').textContent = '曲库无「' + dance + '」曲目——请在曲库手动点播'; queue = []; return; }
+  setQueue(list, 0);
+}
 function applyNow(evId, dance) {
   $('now-dance').textContent = dance;
-  var list = MANIFEST[dance] || [];
-  if (!list.length) { $('now-track').textContent = '曲库无「' + dance + '」曲目——请手动点播'; queue = []; return; }
-  if (FOLLOW) setQueue(list, 0);
+  if (FOLLOW) playDance(dance);
 }
-document.getElementById('arm-btn').onclick = function () {
-  document.getElementById('arm-state').textContent = '已启用';
-  document.getElementById('arm-btn').disabled = true;
-  audio.play().then(function () { audio.pause(); }).catch(function () {});
-  toast('声音已启用——跟随模式生效', 'ok');
-  /* 载入时已有评分中场次：启用即播放当前舞种 */
-  var d = $('now-dance').textContent;
-  if (d && d.indexOf('等待') < 0 && MANIFEST[d]) { setQueue(MANIFEST[d], 0); }
-};
 document.getElementById('auto-follow').addEventListener('change', function (e) { FOLLOW = e.target.checked; });
 
-/* ── 曲库（自动折叠，当前舞种自动展开） ── */
+/* ── 曲库（自动折叠） ── */
 function loadManifest() {
   api('GET', '/api/events/' + CID + '/music/manifest').then(function (d) {
     MANIFEST = d.tracks || {};
@@ -225,40 +237,39 @@ function loadManifest() {
   }).catch(function (e) { toast(e.message, 'err'); });
 }
 function renderLib() {
-  var box = $('lib');
+  var box = $('jh-lib');
   var dances = Object.keys(MANIFEST).sort();
-  if (!dances.length) { box.innerHTML = '<p class="muted">曲库为空——先到服务器曲库目录放置音乐后点「重新扫描」。</p>'; return; }
+  if (!dances.length) { box.innerHTML = '<p class="muted">曲库为空——将音乐按「舞种名」目录放置后点「重新扫描」。</p>'; return; }
   box.innerHTML = dances.map(function (d) {
     var list = MANIFEST[d];
     return '<details class="card" id="lib-det-' + d + '" style="margin:0 0 8px;padding:8px 12px">' +
-      '<summary style="cursor:pointer"><b>' + d + '</b> <span class="muted">（' + list.length + ' 首）</span></summary>' +
+      '<summary style="cursor:pointer"><b>' + esc(d) + '</b> <span class="muted">（' + list.length + ' 首）</span></summary>' +
       '<div style="margin-top:6px">' +
       list.map(function (x, i) {
-        return '<div style="display:flex;align-items:center;gap:8px;padding:3px 0">' +
-          '<span class="muted" style="width:20px;text-align:right">' + (i + 1) + '.</span>' +
-          '<span style="flex:1">' + x.name.replace(/\.mp3$|\.MP3$|\.flac$/i, '') + '</span>' +
-          '<button class="btn small secondary" onclick="playTrackById(' + x.id + ')">▶ 播放</button></div>';
+        return '<div class="tr-row"><span class="tr-no">' + (i + 1) + '.</span>' +
+          '<span class="tr-name" title="' + esc(trackLabel(x)) + '">' + esc(trackLabel(x)) + '</span>' +
+          '<button class="btn small secondary" onclick="playTrackById(' + x.id + ')">播放</button></div>';
       }).join('') + '</div></details>';
   }).join('');
 }
 function playTrackById(id) {
-  var hit = null, dance = '';
-  Object.keys(MANIFEST).forEach(function (d) {
-    (MANIFEST[d] || []).forEach(function (x) { if (x.id === id) { hit = x; dance = d; } });
-  });
+  var hit = null;
+  allTracks().forEach(function (x) { if (x.id === id) hit = x; });
   if (!hit) return;
   FOLLOW = false;
   var af = $('auto-follow'); if (af) af.checked = false;
-  setQueue([id], 0, trackLabel(hit));
+  setQueue([id], 0);
+  if (!soundOn) setSound(true);   /* 手动点播时顺手启用声音 */
+  refreshName();
 }
-function playDance(dance) {
+function playDanceById(dance) {
   var list = MANIFEST[dance] || [];
-  if (!list.length) { $('now-track').textContent = '曲库无「' + dance + '」曲目——请在曲库手动点播'; return; }
+  if (!list.length) { $('now-track').textContent = '曲库无「' + dance + '」曲目——请在曲库手动点播'; queue = []; return; }
   setQueue(list, 0);
 }
 function applyNow(evId, dance) {
   $('now-dance').textContent = dance;
-  if (FOLLOW) playDance(dance);
+  if (FOLLOW) playDanceById(dance);
 }
 document.getElementById('rescan-btn').onclick = async function () {
   var r = await api('POST', '/api/events/' + CID + '/music/scan', {});
@@ -279,7 +290,7 @@ connectSSE('/api/events/' + CID + '/stream', {
   competition_event_opened: function (p) {
     if (p && p.dance) { NOW_EV = p.event_id; applyNow(p.event_id, p.dance); }
   },
-  competition_event_closed: function () { audio.pause(); },
+  competition_event_closed: function () { fadeTo(0, 600, function () { audio.pause(); }); },
   score_returned: function () { audio.pause(); }
 }, function () {}, 9000);
 {% endblock %}
