@@ -197,6 +197,16 @@ def init_db():
     ev_cols = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
     if "current_dance" not in ev_cols:
         conn.execute("ALTER TABLE events ADD COLUMN current_dance TEXT DEFAULT ''")   # R174y 舞种级开场推进：当前开放评分的舞种（空=兼容旧数据）
+    conn.execute("""CREATE TABLE IF NOT EXISTS music_tracks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        competition_id INTEGER NOT NULL,
+        dance TEXT NOT NULL,
+        fname TEXT NOT NULL,
+        orig_name TEXT NOT NULL,
+        size INTEGER DEFAULT 0,
+        uploaded_by TEXT DEFAULT '',
+        created_at TEXT DEFAULT (datetime('now','localtime')))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_music_comp_dance ON music_tracks(competition_id, dance)")
     if "is_trial" not in comp_cols:
         conn.execute("ALTER TABLE competitions ADD COLUMN is_trial INTEGER DEFAULT 0")   # R122c：试用赛（练习专用，公开侧隐藏，评分页刷新即重置）
     if "is_debug" not in comp_cols:

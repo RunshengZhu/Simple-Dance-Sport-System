@@ -427,8 +427,8 @@ def require_staff(request: Request, competition_id: int = None):
             return s
         if not ca:
             return s   # R85：总管理员可代行检录/播报（一人多角的最小实现；compadmin 仍限本赛）
-    if not s or s["role"] not in ("host", "marshal", "printer"):
-        raise HTTPException(status_code=401, detail="需要主持人、检录员或打印员登录")
+    if not s or s["role"] not in ("host", "marshal", "printer", "player"):
+        raise HTTPException(status_code=401, detail="需要主持人、检录员、打印员或播放员登录")
     return s
 
 
@@ -491,7 +491,7 @@ async def api_login(request: Request):
                 login_failures_window(ip).append(time.time())
                 raise HTTPException(status_code=403, detail="口令错误")
             conn.execute("INSERT INTO sessions(token, role) VALUES(?, 'admin')", (token,))
-    elif role in ("host", "marshal", "printer"):
+    elif role in ("host", "marshal", "printer", "player"):
         # 分角色账号制：用户名 + 口令，账号由管理员在「用户管理」页创建/停用
         username = str(body.get("username") or "").strip() or role   # 留空 = 默认账号（host/marshal）
         password = str(body.get("password") or "")
@@ -866,7 +866,7 @@ async def direct_login(competition_id: int, role: str, username: str, token: str
         conn.commit()
         target = "/events/" + str(competition_id) + "/overview"   # R81b：直达统一落总览（未完成向导由总览提示卡引导）
         resp = RedirectResponse(target, status_code=302)
-    elif role in ("host", "marshal", "printer"):
+    elif role in ("host", "marshal", "printer", "player"):
         u = db.rowdict(conn.execute(
             "SELECT id FROM users WHERE username=? AND role=? AND active=1", (username, role)).fetchone())
         if not u:
@@ -875,8 +875,9 @@ async def direct_login(competition_id: int, role: str, username: str, token: str
         conn.execute("INSERT INTO sessions(token, role, user_id, comp_id) VALUES(?, ?, ?, ?)",
                      (token_new, role, u["id"], competition_id))
         conn.commit()
-        # R174v printer 角色直达公示打印台（此前 direct-links 发了链接但路由不支持，点击报「未知角色」）
-        resp = RedirectResponse("/print" if role == "printer" else "/staff", status_code=302)
+        # R174v printer 直达公示打印台；R174z player 直达音乐播放台
+        resp = RedirectResponse("/player" if role == "player" else "/print" if role == "printer" else "/staff",
+                                status_code=302)
     elif role == "compadmin":   # 赛事管理员账号（users.role=compadmin，会话角色记 admin）
         u = db.rowdict(conn.execute(
             "SELECT id FROM users WHERE username=? AND role='compadmin' AND active=1 AND comp_id=?",
@@ -2118,6 +2119,24 @@ async def api_certs_members(competition_id: int, ceid: int, request: Request = N
 
 
 # ------------------------------------------------------------------ R141 公示打印台（打印员角色）
+@app.get("/player", response_class=HTMLResponse)
+async def player_page(request: Request):
+    """R174z 音乐播放台（player 角色主页）：跟随 dance_opened 自动播放，支持手动/颁奖模式。
+    载入即恢复现场：若已有评分中场次，直接显示当前舞种与曲目（不依赖实时事件）。"""
+    s = require_staff(request)
+    comp = _current_competition(request)
+    now_ev, now_dance = 0, ""
+    if comp:
+        ev = db.rowdict(db.get_db().execute(
+            "SELECT * FROM events WHERE competition_id=? AND status='scoring' AND current_dance!='' "
+            "ORDER BY COALESCE(run_seq, 9999), code LIMIT 1", (comp["id"],)).fetchone())
+        if ev and (ev["current_dance"] or "") in dances_of(ev["id"]):
+            now_ev, now_dance = ev["id"], ev["current_dance"]
+    return templates.TemplateResponse(request, "player.html", {
+        "request": request, "comp": comp, "who": s.get("display_name") or s["role"], "role": s["role"],
+        "now_ev": now_ev, "now_dance": now_dance})
+
+
 @app.get("/print", response_class=HTMLResponse)
 async def print_desk(request: Request):
     """R141 公示打印台：打印员角色主页——只展示各场次的发布/打印情况与打印入口。"""
@@ -2321,6 +2340,93 @@ async def api_certs_generate_v2(competition_id: int, ceid: int, request: Request
                     headers={"Content-Disposition": "attachment; filename=certs-{0}-{1}.pdf".format(ev["code"], stamp)})
 
 
+# ------------------------------------------------------------------ R174z 音乐播放（player 角色）
+def _music_dir(competition_id: int):
+    """音乐文件根目录：data/music/{赛事id}/{舞种}/文件——开源仓库零音乐内容（R174z 合规口径）。"""
+    return os.path.join(FILES_ROOT, "..", "music", str(competition_id))
+
+
+def _music_tracks_db(competition_id: int, dance: str = None):
+    q = "SELECT * FROM music_tracks WHERE competition_id=?"
+    args = [competition_id]
+    if dance:
+        q += " AND dance=?"
+        args.append(dance)
+    return db.rows(db.get_db().execute(q + " ORDER BY dance, id", args))
+
+
+def _music_scan(conn, competition_id: int, actor: str, ip: str):
+    """扫描 data/music/{cid}/{舞种}/ 下的音频文件入库（幂等：按 fname 去重保序）。"""
+    root = _music_dir(competition_id)
+    added = 0
+    if not os.path.isdir(root):
+        return 0
+    for dance in sorted(os.listdir(root)):
+        dpath = os.path.join(root, dance)
+        if not os.path.isdir(dpath):
+            continue
+        known = {r["fname"] for r in db.rows(conn.execute(
+            "SELECT fname FROM music_tracks WHERE competition_id=? AND dance=?",
+            (competition_id, dance)))}
+        for fname in sorted(f for f in os.listdir(dpath)
+                            if f.lower().endswith((".mp3", ".flac", ".m4a", ".wav")) and not f.startswith(".")):
+            if fname in known:
+                continue
+            size = os.path.getsize(os.path.join(dpath, fname))
+            conn.execute("INSERT INTO music_tracks(competition_id, dance, fname, orig_name, size, uploaded_by) "
+                         "VALUES(?,?,?,?,?,?)", (competition_id, dance, fname, fname, size, actor))
+            added += 1
+    return added
+
+
+@app.get("/api/events/{competition_id}/music/manifest")
+async def api_music_manifest(competition_id: int, request: Request = None):
+    """R174z 音乐清单：{舞种: [{id, name}]}——player 页与颁奖手动播放共用。"""
+    require_staff(request, competition_id)
+    conn = db.get_db()
+    out = {}
+    for r in _music_tracks_db(competition_id):
+        out.setdefault(r["dance"], []).append({"id": r["id"], "name": r["orig_name"]})
+    return {"tracks": out}
+
+
+@app.get("/api/events/{competition_id}/music/stream/{track_id}")
+async def api_music_stream(competition_id: int, track_id: int, request: Request = None):
+    """R174z 音频流（含 Range 分段，支持播放器拖动/续播）。仅工作人员/播放员可拉取。"""
+    require_staff(request, competition_id)
+    r0 = db.rowdict(db.get_db().execute(
+        "SELECT * FROM music_tracks WHERE id=? AND competition_id=?", (track_id, competition_id)).fetchone())
+    if not r0:
+        raise HTTPException(status_code=404, detail="曲目不存在")
+    fpath = os.path.join(_music_dir(competition_id), r0["dance"], r0["fname"])
+    if not os.path.isfile(fpath):
+        raise HTTPException(status_code=404, detail="音频文件缺失")
+    size = os.path.getsize(fpath)
+    rng = request.headers.get("range")
+    mime = "audio/mpeg" if fpath.lower().endswith(".mp3") else "audio/flac" if fpath.lower().endswith(".flac")         else "audio/mp4" if fpath.lower().endswith(".m4a") else "audio/wav"
+    if rng:
+        try:
+            s0 = int(rng.split("=")[1].split("-")[0])
+        except (ValueError, IndexError):
+            s0 = 0
+        e0 = min(size - 1, s0 + 512 * 1024 - 1)
+        with open(fpath, "rb") as f:
+            f.seek(s0)
+            data = f.read(e0 - s0 + 1)
+        return Response(content=data, status_code=206, media_type=mime, headers={
+            "Content-Range": "bytes %d-%d/%d" % (s0, e0, size),
+            "Accept-Ranges": "bytes"})
+    return Response(content=open(fpath, "rb").read(), media_type=mime, headers={"Accept-Ranges": "bytes"})
+
+
+@app.post("/api/events/{competition_id}/music/scan")
+async def api_music_scan(competition_id: int, request: Request = None):
+    """R174z 重新扫描曲库目录入库（管理员/播放员；幂等）。"""
+    s = require_staff(request, competition_id)
+    added = _music_scan(db.get_db(), competition_id, _actor_name(s), _client_ip(request))
+    return {"ok": True, "added": added}
+
+
 # ------------------------------------------------------------------ 用户与角色管理（管理员）
 @app.get("/users", response_class=HTMLResponse)
 async def users_page(request: Request):
@@ -2355,7 +2461,7 @@ async def api_users_create(request: Request = None):
     if len(username) > 64 or len(display_name) > 64:
         raise HTTPException(status_code=400, detail="用户名/显示名最长 64 字符")
     comp_id = body.get("competition_id")
-    if role not in ("host", "marshal", "compadmin", "printer"):
+    if role not in ("host", "marshal", "compadmin", "printer", "player"):
         raise HTTPException(status_code=400, detail="角色须为 host / marshal / compadmin")
     if _compadmin(request) and role == "compadmin":
         raise HTTPException(status_code=403, detail="赛事管理员不可创建赛事管理员账号")
@@ -7565,7 +7671,7 @@ async def staff_links_page(competition_id: int, request: Request = None):
     links = []
     for u in db.rows(conn.execute(
             "SELECT username, display_name, role FROM users WHERE active=1 AND "
-            "((role='compadmin' AND comp_id=?) OR (role IN ('marshal','host','printer') AND (comp_id IS NULL OR comp_id=?))) "
+            "((role='compadmin' AND comp_id=?) OR (role IN ('marshal','host','printer','player') AND (comp_id IS NULL OR comp_id=?))) "
             "ORDER BY role, username",
             (competition_id, competition_id))):
         links.append({"role": u["role"], "username": u["username"], "name": u["display_name"],
@@ -7604,7 +7710,7 @@ async def api_direct_links(competition_id: int, request: Request = None):
     out = []
     for u in db.rows(conn.execute(
             "SELECT username, display_name, role FROM users WHERE active=1 AND "
-            "((role='compadmin' AND comp_id=?) OR (role IN ('marshal','host','printer') AND (comp_id IS NULL OR comp_id=?))) "
+            "((role='compadmin' AND comp_id=?) OR (role IN ('marshal','host','printer','player') AND (comp_id IS NULL OR comp_id=?))) "
             "ORDER BY role, username",
             (competition_id, competition_id))):
         url_role = "admin" if u["role"] == "compadmin" else u["role"]

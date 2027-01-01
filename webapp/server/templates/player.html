@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}音乐播放台{% endblock %}
+{% block bodyclass %}{% endblock %}
+{% block nav %}<span>{{ who }}</span><a href="/competitions">公开赛事</a><a href="#" onclick="api('POST','/api/logout').then(()=>location='{% if comp %}/competitions/{{ comp.id }}/login?role=player{% else %}/competitions{% endif %}')">退出</a>{% endblock %}
+{% block content %}
+<h1>🎵 音乐播放台{% if comp %} · {{ comp.name }}{% endif %}</h1>
+<div class="card" id="now-card" style="text-align:center;padding:22px">
+  <p class="muted" style="margin:0 0 4px">当前评分舞种</p>
+  <p id="now-dance" style="font-size:1.6rem;font-weight:800;margin:0">等待主持人开舞…</p>
+  <p id="now-track" class="muted" style="margin:6px 0 0">—</p>
+</div>
+<div class="card">
+  <p><button class="btn" id="arm-btn">🔊 启用声音（进入后点一次）</button>
+     <span class="tag" id="arm-state">未启用</span>
+     <span class="muted" style="margin-left:10px">启用后：主持人开放舞种时自动按清单播放，本舞曲播完自动换下一首循环。</span></p>
+  <p>
+    <button class="btn secondary" id="stop-btn">⏹ 停止</button>
+    <button class="btn secondary" id="replay-btn">↻ 重播当前</button>
+    <label style="margin-left:14px"><input type="checkbox" id="auto-follow" checked> 自动跟随主持人开舞</label>
+  </p>
+  <audio id="audio" preload="auto"></audio>
+</div>
+<div class="card">
+  <b>曲库（可手动播放：颁奖/临时音乐）</b>
+  <p class="muted" style="margin:4px 0 8px">
+    <button class="btn small secondary" id="rescan-btn">↻ 重新扫描曲库目录</button>
+    <span id="scan-msg" class="muted"></span>
+  </p>
+  <div id="lib">加载中…</div>
+</div>
+{% endblock %}
+{% block scripts %}
+var CID = {{ comp.id if comp else 0 }};
+var MANIFEST = {};
+var FOLLOW = true;
+var curList = [], curIdx = 0;
+var audio = document.getElementById('audio');
+var armed = false;
+
+function loadManifest() {
+  api('GET', '/api/events/' + CID + '/music/manifest').then(function (d) {
+    MANIFEST = d.tracks || {};
+    renderLib();
+  }).catch(function (e) { toast(e.message, 'err'); });
+}
+function renderLib() {
+  var box = document.getElementById('lib');
+  var dances = Object.keys(MANIFEST).sort();
+  if (!dances.length) { box.innerHTML = '<p class="muted">曲库为空——先到服务器曲库目录放置音乐后点「重新扫描」。</p>'; return; }
+  box.innerHTML = dances.map(function (d) {
+    return '<p style="margin:8px 0 2px"><b>' + d + '</b>（' + MANIFEST[d].length + ' 首）</p>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
+      MANIFEST[d].map(function (t) {
+        return '<button class="btn small secondary" onclick="playTrack(' + t.id + ',\'' + d.replace(/'/g, '') + '\',' + t.id + ')">' + t.name.replace(/\.mp3$|\.MP3$/i, '') + '</button>';
+      }).join('') + '</div>';
+  }).join('');
+}
+document.getElementById('arm-btn').onclick = function () {
+  armed = true;
+  audio.play().then(function () { audio.pause(); }).catch(function () {});
+  document.getElementById('arm-state').textContent = '已启用';
+  document.getElementById('arm-btn').disabled = true;
+  toast('声音已启用——跟随模式生效', 'ok');
+};
+document.getElementById('stop-btn').onclick = function () { audio.pause(); };
+document.getElementById('replay-btn').onclick = function () { audio.currentTime = 0; audio.play().catch(function () {}); };
+function streamUrl(id) { return '/api/events/' + CID + '/music/stream/' + id; }
+function playTrack(id, label) {
+  audio.src = streamUrl(id);
+  audio.play().catch(function () {});
+  document.getElementById('now-track').textContent = label;
+}
+function playDance(dance) {
+  var list = MANIFEST[dance] || [];
+  if (!list.length) {
+    document.getElementById('now-track').textContent = '⚠ 曲库无「' + dance + '」曲目——请手动播放';
+    return;
+  }
+  curList = list.map(function (t) { return t.id; });
+  curIdx = 0;
+  audio.src = streamUrl(curList[0]);
+  audio.play().catch(function () {});
+  document.getElementById('now-track').textContent = list[0].name.replace(/\.mp3$|\.MP3$/i, '');
+}
+audio.addEventListener('ended', function () {
+  if (curList.length > 1) {
+    curIdx = (curIdx + 1) % curList.length;
+    audio.src = streamUrl(curList[curIdx]);
+    audio.play().catch(function () {});
+  } else {
+    audio.currentTime = 0; audio.play().catch(function () {});
+  }
+});
+function applyNow(evId, dance) {
+  var el = document.getElementById('now-dance');
+  if (el) el.textContent = dance;
+  if (FOLLOW) playDance(dance);
+}
+document.getElementById('auto-follow').addEventListener('change', function (e) { FOLLOW = e.target.checked; });
+loadManifest();
+var NOW_EV = {{ now_ev }};
+{% if now_dance %}
+/* 载入即恢复现场：显示当前舞种（曲目自动播放待「启用声音」手势后生效） */
+setTimeout(function () { applyNow({{ now_ev }}, {{ now_dance | tojson }}); }, 400);
+{% endif %}
+connectSSE('/api/events/' + CID + '/stream', {
+  dance_opened: function (p) {
+    if (!p || !p.event_id || !p.dance) return;
+    NOW_EV = p.event_id;
+    applyNow(p.event_id, p.dance);
+  },
+  competition_event_opened: function (p) {
+    if (p && p.dance) { NOW_EV = p.event_id; applyNow(p.event_id, p.dance); }
+  },
+  competition_event_closed: function () { audio.pause(); },
+  score_returned: function () { audio.pause(); }
+}, function () {}, 9000);
+document.getElementById('rescan-btn').onclick = async function () {
+  var r = await api('POST', '/api/events/' + CID + '/music/scan', {});
+  document.getElementById('scan-msg').textContent = '新增 ' + (r.added || 0) + ' 首';
+  loadManifest();
+};
+{% endblock %}
