@@ -51,7 +51,9 @@
   {% if ev.summary %}<div class="done-sum muted">{{ ev.summary }}</div>{% endif %}
   <div class="done-body" id="done-body-{{ ev.id }}">
     <div>
-    {% if ev.results %}
+    {% if role == 'host' and ev.status == 'calculated' %}
+    <p class="muted" style="margin:4px 0">已计算——等待发布后显示成绩。</p>
+    {% elif ev.results %}
     {% with rows = ev.results, names = ev.names, is_final = ev.is_final, adv = ev.adv, mark_mode = ev.is_mark and not ev.is_final %}{% include "_announce_table.html" %}{% endwith %}
     <p><a class="btn secondary" href="/api/events/{{ ev.competition_id }}/exports?format=markdown&code={{ ev.code }}">下载本场成绩单 (.md)</a></p>
     {% else %}<p class="muted">无结果数据。</p>{% endif %}
@@ -388,6 +390,7 @@ function doneCardHTML(it) {
     '<button type="button" class="btn toggle-done" data-ceid="' + ceid + '" aria-expanded="false">查看成绩 ▾</button>' +
     '</div></div>' +
     (it.summary ? '<div class="done-sum muted">' + esc(it.summary) + '</div>' : '') +
+    (it.status === 'calculated' && !(it.results || []).length ? '<div class="muted" style="padding:6px 0">已计算——等待发布后显示成绩。</div>' : '') +
     '<div class="done-body" id="done-body-' + ceid + '"><div>' + table +
     '<p><a class="btn secondary" href="/api/events/' + CID + '/exports?format=markdown&code=' + encodeURIComponent(it.code) + '">下载本场成绩单 (.md)</a></p>' +
     '</div></div></div>';
