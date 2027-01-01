@@ -125,7 +125,7 @@ function setQueue(tracks, startIdx) { queue = tracks.map(function (t) { return t
 function playCur() {
   if (!queue.length) { audio.pause(); return; }
   fadeK = 1; audio.src = streamUrl(queue[qIdx]);
-  if (soundOn) audio.play().catch(function () {});
+  audio.play().catch(function () {});   /* R174y 无条件 play：声音开关只管 muted */
   refreshName(); updatePp();
 }
 function step(dir) { if (!queue.length) return; qIdx = (qIdx + dir + queue.length) % queue.length; playCur(); }
@@ -151,7 +151,7 @@ audio.addEventListener('timeupdate', function () {
 audio.addEventListener('ended', function () {
   if (queue.length > 1) step(1); else { audio.currentTime = 0; if (soundOn) audio.play().catch(function () {}); }
 });
-function setQueueById(id) {
+function playTrackById(id) {
   var hit = allTracks().filter(function (x) { return x.id === id; })[0];
   if (!hit) return;
   FOLLOW = false;
