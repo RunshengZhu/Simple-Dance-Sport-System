@@ -2419,6 +2419,25 @@ async def api_music_stream(competition_id: int, track_id: int, request: Request 
     return Response(content=open(fpath, "rb").read(), media_type=mime, headers={"Accept-Ranges": "bytes"})
 
 
+@app.post("/api/events/{competition_id}/music/control")
+async def api_music_control(competition_id: int, request: Request = None):
+    """R174z 音乐控制指令（主持/管理 → SSE → player 页跟随执行）。
+    action: play / pause / stop / next / prev / track（指定曲目 ID）/ volume。"""
+    s = require_staff(request, competition_id)
+    comp = _comp_or_404(competition_id)
+    body = await request.json()
+    action = str(body.get("action") or "").strip()
+    if action not in ("play", "pause", "stop", "next", "prev", "track", "volume"):
+        raise HTTPException(status_code=400, detail="未知操作")
+    payload = {"action": action, "by": _actor_name(s)}
+    if action == "track":
+        payload["track_id"] = int(body.get("track_id") or 0)
+    if action == "volume":
+        payload["volume"] = float(body.get("volume") or 0.8)
+    sse.bus.publish(competition_id, "music_command", payload)
+    return {"ok": True, "action": action}
+
+
 @app.get("/api/events/{competition_id}/music/current")
 async def api_music_current(competition_id: int, request: Request = None):
     """R174y 当前评分舞种查询（player 页 SSE 兜底轮询用）。"""

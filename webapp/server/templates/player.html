@@ -181,6 +181,14 @@ connectSSE('/api/events/' + CID + '/stream', {
   dance_opened: function (p) { if (!p || !p.event_id || !p.dance) return; NOW_EV = p.event_id; applyNow(p.event_id, p.dance); },
   competition_event_opened: function (p) { if (p && p.dance) { NOW_EV = p.event_id; applyNow(p.event_id, p.dance); } },
   competition_event_closed: function () { audio.pause(); },
+  music_command: function (p) {
+    if (!p || !p.action) return;
+    if (p.action === 'play') audio.play().catch(function () {});
+    else if (p.action === 'pause') audio.pause();
+    else if (p.action === 'stop') { audio.pause(); audio.currentTime = 0; }
+    else if (p.action === 'next') { var nl = (MANIFEST[$('now-dance').textContent] || []).map(function (x) { return x.id; }); if (nl.length) { var ni = nl.indexOf(parseInt(audio.src.split('/').pop())); audio.src = streamUrl(nl[(ni + 1) % nl.length]); audio.play().catch(function () {}); } }
+    else if (p.action === 'volume') audio.volume = Math.max(0, Math.min(1, p.volume || 0.8));
+  },
   score_returned: function () { audio.pause(); }
 }, function () {}, 9000);
 {% endblock %}

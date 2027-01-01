@@ -611,10 +611,9 @@ if (mbAudio) {
   };
   $('mb-stop').onclick = function () { mbAudio.pause(); mbAudio.currentTime = 0; };
   $('mb-next-dance').onclick = function () {
-    api('GET', '/api/events/' + CID + '/staff-events/' + (window.__curScoringCeid || 0)).then(function () {
-      /* 开下一舞由场次卡片中的按钮完成 */
-    }).catch(function () {});
-    toast('请在场次卡片中点「开下一舞」', 'ok');
+    api('POST', '/api/events/' + CID + '/open-next', {}).then(function (d) {
+      toast('已开赛：' + d.opened.code + '（首舞 ' + (d.opened.dance || '—') + '）', 'ok');
+    }).catch(function (e) { toast(e.message, 'err'); });
   };
   /* SSE: dance_opened → 自动播曲 */
   connectSSE('/api/events/' + CID + '/stream', {
