@@ -490,7 +490,7 @@ async def api_login(request: Request):
             if body.get("password") != ADMIN_PASSWORD:
                 login_failures_window(ip).append(time.time())
                 raise HTTPException(status_code=403, detail="口令错误")
-            conn.execute("INSERT INTO sessions(token, role) VALUES(?, 'admin')", (token,))
+            conn.execute("INSERT INTO sessions(token, role, comp_id) VALUES(?, 'admin', ?)", (token, bind_cid))
     elif role in ("host", "marshal", "printer", "player"):
         # 分角色账号制：用户名 + 口令，账号由管理员在「用户管理」页创建/停用
         username = str(body.get("username") or "").strip() or role   # 留空 = 默认账号（host/marshal）
