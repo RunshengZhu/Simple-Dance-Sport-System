@@ -15,6 +15,14 @@
 
 {# R160 吸顶工具条：筛选 + 搜索 + 索引 + 场序轴收进一张卡，滚到任何位置都能直接跳转；
    R149 的「当前场次条」已由场序轴取代（轴上红色 chip 即评分中场） #}
+<div class="card" id="music-bar" style="position:sticky;bottom:0;z-index:45;display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:2px solid var(--acc);background:var(--card, #fff)">
+  <span style="font-weight:700;white-space:nowrap" id="mb-dance">—</span>
+  <span class="muted" id="mb-event" style="white-space:nowrap"></span>
+  <button class="btn small pl-btn" id="mb-pp" title="播放/暂停" style="min-width:44px">▶</button>
+  <button class="btn small danger" id="mb-stop" title="停止">⏹</button>
+  <button class="btn small secondary" id="mb-next-dance">开下一舞 →</button>
+  <span class="muted" id="mb-hint" style="font-size:.82rem;margin-left:auto">开放舞种后自动播放</span>
+</div>
 <div class="card st-filter">
   <div class="st-toolbar">
     <button class="btn" id="locate-scoring">📍 定位当前评分场次</button>
@@ -572,6 +580,64 @@ setInterval(function () {
   if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) return;
   reconcileAll();
 }, 8000);
+
+/* ---------- R174y 主持台常驻音乐控场（host/admin） ---------- */
+var mbAudio = document.getElementById('music-bar') ? new Audio() : null;
+if (mbAudio) {
+  var mbDance = $('mb-dance'), mbEvent = $('mb-event');
+  var mbTracks = [], mbIdx = 0, mbDanceName = '';
+  mbAudio.volume = 0.9;
+  window.mbPlayDance = function (dance, evCode) {
+    api('GET', '/api/events/' + CID + '/music/manifest').then(function (d) {
+      mbTracks = (d.tracks && d.tracks[dance]) || [];
+      mbDanceName = dance;
+      mbDance.textContent = dance;
+      mbEvent.textContent = evCode || '';
+      if (!mbTracks.length) { mbDance.textContent += '（无匹配曲目）'; return; }
+      mbIdx = 0; playMb();
+    }).catch(function () {});
+  };
+  function playMb() {
+    if (!mbTracks.length) return;
+    mbAudio.src = '/api/events/' + CID + '/music/stream/' + mbTracks[mbIdx].id;
+    mbAudio.play().catch(function () {});
+  }
+  mbAudio.addEventListener('ended', function () {
+    mbIdx = (mbIdx + 1) % Math.max(1, mbTracks.length);
+    playMb();
+  });
+  $('mb-pp').onclick = function () {
+    if (mbAudio.paused) mbAudio.play().catch(function () {}); else mbAudio.pause();
+  };
+  $('mb-stop').onclick = function () { mbAudio.pause(); mbAudio.currentTime = 0; };
+  $('mb-next-dance').onclick = function () {
+    api('GET', '/api/events/' + CID + '/staff-events/' + (window.__curScoringCeid || 0)).then(function () {
+      /* 开下一舞由场次卡片中的按钮完成 */
+    }).catch(function () {});
+    toast('请在场次卡片中点「开下一舞」', 'ok');
+  };
+  /* SSE: dance_opened → 自动播曲 */
+  connectSSE('/api/events/' + CID + '/stream', {
+    dance_opened: function (p) {
+      if (!p || !p.dance) return;
+      var evCode = '';
+      document.querySelectorAll('.st-event').forEach(function (c) {
+        if (c.dataset.ceid == p.event_id) evCode = c.dataset.code; });
+      window.mbPlayDance(p.dance, evCode);
+    }
+  }, null, 0);
+  /* 初始显示当前评分舞种 */
+  api('GET', '/api/events/' + CID + '/music/current').then(function (d) {
+    if (d && d.dance) {
+      mbDance.textContent = d.dance;
+      var evCode = '';
+      document.querySelectorAll('.st-event').forEach(function (c) {
+        if (c.dataset.ceid == d.event_id) evCode = c.dataset.code; });
+      mbEvent.textContent = evCode;
+    }
+  }).catch(function () {});
+  $('music-bar').style.display = 'flex';
+}
 
 /* ---------- R160 初始化：恢复上次筛选/搜索/展开 → 应用 → 场序轴 ---------- */
 var __st = loadUIState();
